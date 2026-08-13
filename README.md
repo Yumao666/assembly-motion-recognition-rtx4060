@@ -69,11 +69,18 @@ TorchCodec 必须与 PyTorch 版本匹配；旧 TorchVision 视频解码接口�
 在项目根目录打开 PowerShell：
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\setup_windows.ps1 -InstallFFmpeg
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -InstallFFmpeg
 .\.venv\Scripts\Activate.ps1
 assembly-motion --help
 ```
+
+只检查 Python、虚拟环境、FFmpeg 和 winget，不安装或升级任何内容：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -CheckOnly
+```
+
+安装脚本刻意只使用 ASCII 文本，以兼容会把无 BOM UTF-8 脚本按系统 ANSI 编码读取的 Windows PowerShell 5.1。
 
 需要姿态基线时：
 

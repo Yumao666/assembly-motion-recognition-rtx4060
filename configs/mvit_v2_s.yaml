@@ -1,0 +1,9 @@
+base: base.yaml
+model:
+  name: mvit_v2_s
+  pretrained: true
+  num_frames: 16
+  image_size: 224
+train:
+  batch_size: 2
+  gradient_accumulation: 4

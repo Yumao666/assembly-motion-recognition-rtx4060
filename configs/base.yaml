@@ -1,0 +1,62 @@
+project:
+  name: assembly_motion
+  seed: 2026
+  output_dir: ../runs
+
+data:
+  root: ../data
+  videos_csv: ../data/metadata/videos.csv
+  segments_csv: ../data/metadata/segments.csv
+  splits_csv: ../data/metadata/splits.csv
+  clips_csv: ../data/processed/clips.csv
+  labels: labels.yaml
+  window_s: 2.0
+  inference_stride_s: 0.5
+  num_workers: 2
+  train_temporal_jitter_s: 0.2
+  pose_cache_dir: ../data/processed/poses
+
+model:
+  name: mvit_v2_s
+  pretrained: true
+  num_frames: 16
+  image_size: 224
+  dropout: 0.2
+  pose_landmarks: 75
+  pose_features: 5
+  videomaev2_repo: ../external/VideoMAEv2
+  videomaev2_checkpoint: ""
+  gradient_checkpointing: true
+
+train:
+  epochs: 50
+  freeze_backbone_epochs: 5
+  batch_size: 2
+  gradient_accumulation: 4
+  amp: true
+  backbone_lr: 0.0001
+  head_lr: 0.001
+  weight_decay: 0.05
+  warmup_epochs: 5
+  label_smoothing: 0.1
+  early_stopping_patience: 10
+  resume: ""
+
+augmentation:
+  speed_range: [0.8, 1.2]
+  brightness: 0.12
+  contrast: 0.12
+  saturation: 0.08
+  blur_probability: 0.1
+  occlusion_probability: 0.1
+  roi_jitter: 0.04
+  horizontal_flip: false
+
+inference:
+  threshold: 0.55
+  ema_alpha: 0.6
+  min_segment_s: 0.75
+  merge_gap_s: 0.5
+  temperature: 1.0
+  queue_size: 2
+  display_width: 1280

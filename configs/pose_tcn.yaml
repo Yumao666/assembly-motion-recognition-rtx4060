@@ -1,0 +1,12 @@
+base: base.yaml
+model:
+  name: pose_tcn
+  pretrained: false
+  num_frames: 60
+  image_size: 0
+  pose_landmarks: 75
+  pose_features: 5
+train:
+  batch_size: 32
+  gradient_accumulation: 1
+  amp: false

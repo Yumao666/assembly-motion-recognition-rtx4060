@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assembly-motion"
+version = "0.1.0"
+description = "Human assembly action recognition for Windows and RTX 4060 laptops"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = {text = "MIT"}
+authors = [{name = "Assembly Motion Project"}]
+dependencies = [
+  "numpy>=1.26,<3",
+  "opencv-python>=4.10,<5",
+  "PyYAML>=6.0,<7",
+  "tqdm>=4.66,<5",
+  "matplotlib>=3.8,<4",
+]
+
+[project.optional-dependencies]
+train = [
+  "tensorboard>=2.17,<3",
+  "onnx>=1.16,<2",
+  "onnxruntime-gpu>=1.19,<2",
+]
+pose = ["mediapipe>=0.10.14,<0.11"]
+videomaev2 = ["timm>=1.0.11,<2"]
+dev = ["pytest>=8.3,<9", "pytest-cov>=5,<7", "ruff>=0.8,<1"]
+
+[project.scripts]
+assembly-motion = "assembly_motion.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "integration: end-to-end tests that require PyTorch and OpenCV",
+  "gpu: tests that require an NVIDIA CUDA GPU",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

@@ -1,0 +1,9 @@
+base: base.yaml
+model:
+  name: mc3_18
+  pretrained: true
+  num_frames: 16
+  image_size: 112
+train:
+  batch_size: 8
+  gradient_accumulation: 1

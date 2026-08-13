@@ -1,0 +1,2 @@
+video_id,path,subject_id,session_id,take_id,camera_id,view,lighting,occlusion,fps,width,height,duration_s,sha256
+S001_A_001,raw/S001_A_001.mp4,S001,S001_A,take01,CAM_MAIN,left45,normal,none,30,1920,1080,12.500000,REPLACE_WITH_64_CHAR_SHA256

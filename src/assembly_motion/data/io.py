@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import shutil
+import subprocess
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+VIDEO_FIELDS = [
+    "video_id",
+    "path",
+    "subject_id",
+    "session_id",
+    "take_id",
+    "camera_id",
+    "view",
+    "lighting",
+    "occlusion",
+    "fps",
+    "width",
+    "height",
+    "duration_s",
+    "sha256",
+]
+SEGMENT_FIELDS = ["video_id", "start_s", "end_s", "label", "hand", "object", "tool", "quality"]
+SPLIT_FIELDS = ["subject_id", "split"]
+CLIP_FIELDS = [
+    "clip_id",
+    "video_id",
+    "path",
+    "subject_id",
+    "split",
+    "start_s",
+    "end_s",
+    "label",
+    "label_id",
+]
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    fps: float
+    width: int
+    height: int
+    duration_s: float
+    frame_count: int
+    codec: str = "unknown"
+
+
+def read_csv(path: str | Path) -> list[dict[str, str]]:
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(path)
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def write_csv(path: str | Path, rows: Iterable[dict], fieldnames: list[str]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def append_csv(path: str | Path, row: dict, fieldnames: list[str]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not path.exists() or path.stat().st_size == 0
+    with path.open("a", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
+        if write_header:
+            writer.writeheader()
+        writer.writerow(row)
+
+
+def sha256_file(path: str | Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def find_program(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def probe_video(path: str | Path) -> VideoInfo:
+    path = Path(path)
+    ffprobe = find_program("ffprobe")
+    if ffprobe:
+        command = [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=avg_frame_rate,width,height,nb_frames,codec_name:format=duration",
+            "-of",
+            "json",
+            str(path),
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True, check=True)
+        data = json.loads(completed.stdout)
+        stream = data["streams"][0]
+        rate = stream.get("avg_frame_rate", "0/1")
+        numerator, denominator = (float(value) for value in rate.split("/"))
+        fps = numerator / denominator if denominator else 0.0
+        duration = float(data.get("format", {}).get("duration") or 0.0)
+        frames = int(stream.get("nb_frames") or round(duration * fps))
+        return VideoInfo(
+            fps=fps,
+            width=int(stream["width"]),
+            height=int(stream["height"]),
+            duration_s=duration,
+            frame_count=frames,
+            codec=str(stream.get("codec_name", "unknown")),
+        )
+
+    try:
+        import cv2
+    except ImportError as exc:
+        raise RuntimeError("需要 FFmpeg/ffprobe 或 opencv-python 才能探测视频") from exc
+    capture = cv2.VideoCapture(str(path))
+    if not capture.isOpened():
+        raise ValueError(f"无法打开视频：{path}")
+    try:
+        fps = float(capture.get(cv2.CAP_PROP_FPS))
+        frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fourcc_value = int(capture.get(cv2.CAP_PROP_FOURCC))
+        codec = "".join(chr((fourcc_value >> (8 * index)) & 0xFF) for index in range(4)).strip()
+        duration = frames / fps if fps > 0 else 0.0
+        return VideoInfo(fps, width, height, duration, frames, codec or "unknown")
+    finally:
+        capture.release()
+
+
+def video_info_dict(info: VideoInfo) -> dict:
+    return asdict(info)

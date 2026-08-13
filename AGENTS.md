@@ -1,0 +1,124 @@
+# AGENTS.md
+
+## 项目目标
+
+本仓库实现固定装配工位下的人体装配动作识别。第一版范围固定为：单人、固定工位、单路 RGB、任一时刻一个主动作。多视角同步、RGB-D、多人跟踪和目标检测仅保留扩展接口，不得在没有实现和验证时宣称已支持。
+
+开启新对话后，先阅读本文件和 `README.md`，再检查 `git status -sb`、当前配置与测试状态。不得修改作为需求依据的原 Word/PPT 文件。
+
+## 当前技术路线
+
+- 主任务：对 2 秒视频窗口进行九分类，连续推理时另设低置信度状态 `unknown`。
+- 九类标签：`background`、`pick_part`、`place_part`、`pick_tool`、`align_part`、`insert_part`、`tighten_screw`、`press_clip`、`inspect_result`。
+- 标签 ID、中文名、动作边界和混淆负例以 `configs/labels.yaml` 为唯一事实源。
+- 默认模型：TorchVision `mvit_v2_s`，16 帧、224×224、Kinetics 预训练、RTX 4060 AMP。
+- 轻量模型：TorchVision `mc3_18`，16 帧、112×112，可导出 ONNX。
+- 姿态基线：`pose_tcn`，MediaPipe 身体与双手序列，仅用于 CPU/消融，不作为精细动作主模型。
+- 研究模型：官方 OpenGVLab `videomaev2_small`，需要本地上游源码与显式检查点；不得默认随机初始化或假定精度最高。
+- RGB 和由 RGB 提取的姿态只能称“双流”；接入真实深度或独立传感器后才能称多模态。
+
+## 目录与关键入口
+
+- `src/assembly_motion/cli.py`：统一命令行入口。
+- `src/assembly_motion/data/`：采集、探测、校验、采样、转码、片段索引、姿态缓存。
+- `src/assembly_motion/models/`：模型注册表与模型实现。
+- `src/assembly_motion/training.py`：冻结主干、AMP、梯度累积、早停、断点与验证集校准。
+- `src/assembly_motion/evaluation.py`：分类评估和连续时间轴评估。
+- `src/assembly_motion/inference/`：离线视频、实时三线程推理、EMA 与时序状态机。
+- `src/assembly_motion/fusion.py`：仅允许温度校准后、验证集搜索权重的晚期融合。
+- `configs/`：基础、三档 RGB/姿态/VideoMAE V2 和合成烟雾配置。
+- `scripts/setup_windows.ps1`：Windows 环境安装。
+- `scripts/probe_cameras.py`：摄像头基础能力探测。
+- `scripts/make_synthetic_dataset.py`：无真人信息的工程烟雾数据。
+- `tests/`：单元与端到端集成测试。
+
+## 环境基线
+
+- Windows 10/11，Python 3.11。
+- PyTorch 2.11、TorchVision 0.26、TorchCodec 0.11、CUDA 12.8、FFmpeg 7。
+- 推荐硬件：RTX 4060 Laptop 8 GB。
+- 项目虚拟环境默认位于 `.venv`，不要把虚拟环境提交到 Git。
+- 评估、推理和导出从项目检查点加载时不得再次下载 Kinetics 权重；只有新训练且 `model.pretrained=true` 时加载预训练权重。
+
+## 常用命令
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+assembly-motion --help
+
+assembly-motion validate-data --config configs\mvit_v2_s.yaml --verify-hashes
+assembly-motion preprocess --config configs\mvit_v2_s.yaml
+assembly-motion train --config configs\mvit_v2_s.yaml --run-name baseline_v1
+assembly-motion evaluate --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --split test
+assembly-motion infer-video --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --input VIDEO.mp4 --output runs\inference
+assembly-motion infer-camera --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --camera 0
+assembly-motion benchmark --config configs\mvit_v2_s.yaml --set model.pretrained=false --set train.batch_size=1
+```
+
+验证修改：
+
+```powershell
+.\.venv\Scripts\python.exe -m ruff check src tests scripts
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+合成端到端流程：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\make_synthetic_dataset.py
+assembly-motion validate-data --config configs\synthetic_smoke.yaml
+assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
+.\.venv\Scripts\python.exe -m pytest -q -m integration
+```
+
+## 数据与实验约束
+
+- `data/raw/` 原始视频只读，任何预处理都写入 `data/processed/`。
+- 不在文件名、CSV 或日志中保存姓名、学号、电话等身份信息；使用 `S001` 形式的匿名主体 ID。
+- `splits.csv` 必须按 `subject_id` 隔离，同一主体的全部会话、视角和片段只能属于同一 split。
+- 不得将真实视频、身份映射、模型权重、虚拟环境或 `runs/` 提交到 Git。
+- 训练片段与推理使用统一 2 秒窗口。MC3/MViT 默认 16 帧，VideoMAE V2 可用 32 帧；离线/实时更新步长默认 0.5 秒。
+- 水平翻转默认关闭，避免改变左右手、工具区和工位方向语义。
+- MediaPipe 只对前后有可靠点的 1–3 帧短缺口插值，并保留 `observed` 掩码；长缺口不得补造。
+- `unknown` 是推理拒识状态，不能与训练类别 `background` 合并。
+- 不得在测试集调温度、阈值、EMA、最短片段、融合权重或模型超参数。
+- 真实数据缺失时只能报告工程烟雾测试，不得把合成数据准确率当成真实动作识别精度。
+
+## 训练和指标约束
+
+- 默认训练：前 5 轮冻结主干，之后全量微调；AdamW；主干 LR `1e-4`、分类头 LR `1e-3`、权重衰减 `0.05`；5 轮 warmup、余弦退火、50 轮、标签平滑 `0.1`、10 轮早停。
+- RTX 4060 默认 MViT：AMP、batch 2、梯度累积 4。显存不足时明确降低 batch 并相应增加累积，不得静默降低帧数或分辨率。
+- 核心指标：主体隔离测试集 Macro-F1；同时保留逐类 Precision/Recall/F1、Balanced Accuracy 和混淆矩阵。
+- 连续视频指标：帧级 Macro-F1、片段 F1@IoU=0.5、边界 MAE 和推理延迟。
+- RGB/姿态融合前分别温度校准，并只在验证集搜索融合权重；验证集没有证明互补时保持单 RGB 模型。
+
+## 实时与离线推理约束
+
+- 离线和实时共用 EMA、校准阈值、最短片段和短间隔合并规则。
+- 实时入口必须保持采集、推理、显示三个执行单元以及容量受限的“只保留最新窗口”队列；不得改成无界队列。
+- 推理落后时丢弃旧任务，不能让摄像头显示持续积累延迟。
+- 输出至少包括标注视频、片段 CSV 和时间轴 JSON；改变格式时同步更新 README 和集成测试。
+
+## 修改规则
+
+- 开始修改前运行 `git status -sb`，保留用户已有修改，不覆盖无关文件。
+- 优先复用模型注册表、统一配置和公共后处理，不为单个入口复制一套预处理逻辑。
+- 增加标签或改变动作边界属于数据协议变更，必须同时更新 `labels.yaml`、README、示例与测试，并说明旧检查点不兼容。
+- 新增模型必须在注册表中声明输入模态、帧数、尺寸和分类头参数组，并补模型输出维度测试。
+- 新增依赖时更新 `pyproject.toml` 和 Windows 安装说明；研究依赖应保持可选。
+- 修改完成后至少运行 Ruff 和相关 pytest；数据、训练或推理主链路变更时必须运行集成测试。
+- 不提交真实数据、下载的预训练权重、上游 VideoMAE V2 仓库、测试运行产物或设备身份信息。
+
+## 当前已验证基线
+
+- 本机：NVIDIA GeForce RTX 4060 Laptop GPU，约 8 GB。
+- MViT V2 Small，16×224，AMP：batch 1 前向+反向峰值约 1399 MiB；batch 2 约 2539 MiB。
+- batch 1 纯模型推理约 38.7 ms/窗口，约 25.8 窗口/秒；这些是当前机器上的随机输入性能基准，不是端到端摄像头延迟或真实精度。
+- 代码静态检查和完整自动化测试在首次交付时均通过；新对话中应重新运行，不能假定仍然通过。
+
+## Git 与发布
+
+- 默认主分支为 `main`，提交信息简洁描述完整改动。
+- 推送前检查 `git status -sb`、`git diff --cached` 和测试结果。
+- GitHub 发布使用 `gh`，先确认 `gh auth status`。不得在脚本、日志或聊天中输出 token。
+- 正式模型、真实数据和大体积视频使用独立受控存储或 Git LFS 方案；在决定 LFS 配额和隐私策略前不要直接上传 GitHub。

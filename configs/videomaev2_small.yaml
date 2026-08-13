@@ -1,0 +1,10 @@
+base: base.yaml
+model:
+  name: videomaev2_small
+  pretrained: true
+  num_frames: 32
+  image_size: 224
+  gradient_checkpointing: true
+train:
+  batch_size: 1
+  gradient_accumulation: 8

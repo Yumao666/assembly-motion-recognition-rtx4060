@@ -1,0 +1,4 @@
+subject_id,split
+S001,train
+S007,val
+S009,test

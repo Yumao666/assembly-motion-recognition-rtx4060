@@ -1,0 +1,5 @@
+video_id,start_s,end_s,label,hand,object,tool,quality
+S001_A_001,0.000000,1.200000,background,none,none,none,ok
+S001_A_001,1.200000,2.600000,pick_part,right,part_A,none,ok
+S001_A_001,2.600000,4.100000,align_part,both,part_A,none,boundary_uncertain
+S001_A_001,4.100000,5.300000,insert_part,both,part_A,none,ok

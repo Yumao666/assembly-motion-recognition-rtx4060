@@ -1,0 +1,66 @@
+version: 1
+unknown_key: unknown
+labels:
+  - id: 0
+    key: background
+    name_zh: 背景/过渡
+    name_en: background/transition
+    start: 无明确装配目的的静止、等待或动作间过渡开始
+    end: 下一个有目的动作开始
+    confusions: [inspect_result]
+  - id: 1
+    key: pick_part
+    name_zh: 取零件
+    name_en: pick part
+    start: 手有目的地离开静止状态并朝零件移动
+    end: 零件被稳定拿起并开始离开原存放位置
+    confusions: [pick_tool, place_part]
+  - id: 2
+    key: place_part
+    name_zh: 放置零件
+    name_en: place part
+    start: 持有零件的手朝目标放置区移动
+    end: 零件接触目标区域且手释放或停止支撑
+    confusions: [pick_part, align_part]
+  - id: 3
+    key: pick_tool
+    name_zh: 取工具
+    name_en: pick tool
+    start: 手有目的地朝工具区移动
+    end: 工具被稳定拿起并离开原位置
+    confusions: [pick_part]
+  - id: 4
+    key: align_part
+    name_zh: 对齐零件
+    name_en: align part
+    start: 两个待装配对象接近且开始调整相对位姿
+    end: 接口轴线或接触位置达到可插接/紧固状态
+    confusions: [place_part, insert_part]
+  - id: 5
+    key: insert_part
+    name_zh: 插接零件
+    name_en: insert part
+    start: 已对齐零件沿接口方向发生明确插入运动
+    end: 插入达到目标深度或操作者释放零件
+    confusions: [align_part, press_clip]
+  - id: 6
+    key: tighten_screw
+    name_zh: 拧紧螺丝
+    name_en: tighten screw
+    start: 工具与紧固件接触并开始连续旋转/驱动
+    end: 驱动停止且工具离开紧固件或扭矩完成
+    confusions: [pick_tool, inspect_result]
+  - id: 7
+    key: press_clip
+    name_zh: 按压卡扣
+    name_en: press clip
+    start: 手指或工具朝卡扣施加明确按压力
+    end: 卡扣进入锁止位置且压力释放
+    confusions: [insert_part]
+  - id: 8
+    key: inspect_result
+    name_zh: 检查结果
+    name_en: inspect result
+    start: 操作者有目的地观察、触摸或晃动成品以检查状态
+    end: 检查动作停止并转入下一操作或静止
+    confusions: [background, align_part]

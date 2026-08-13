@@ -11,6 +11,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $VenvDir = Join-Path $ProjectRoot ".venv"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+$FfmpegTargetVersion = "7.1.1"
 
 function Assert-LastExitCode {
     param([Parameter(Mandatory = $true)][string]$Step)
@@ -31,25 +32,34 @@ Set-Location -LiteralPath $ProjectRoot
 $PythonLauncher = Get-Command py -ErrorAction SilentlyContinue
 $HasExistingVenv = Test-Path -LiteralPath $VenvPython -PathType Leaf
 
-if (-not $HasExistingVenv -and -not $PythonLauncher) {
-    throw "Python Launcher (py.exe) was not found. Install 64-bit Python 3.11 with Python Launcher enabled."
+if (-not $PythonLauncher) {
+    throw "Python Launcher was not found. Install Python 3.11 with: winget install --id Python.Python.3.11 --exact"
+}
+
+$PreviousErrorActionPreference = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$Python311 = & py -3.11 -c 'import sys; print(sys.executable)' 2>$null
+$Python311ExitCode = $LASTEXITCODE
+$ErrorActionPreference = $PreviousErrorActionPreference
+if ($Python311ExitCode -ne 0 -or -not $Python311) {
+    if ($HasExistingVenv) {
+        throw "Python 3.11 is required and the existing .venv cannot run without it. Install Python 3.11 with: winget install --id Python.Python.3.11 --exact. Reopen PowerShell and rerun this script. If .venv is still broken, delete or rename it and rerun."
+    }
+    throw "Python 3.11 is required. Install it with: winget install --id Python.Python.3.11 --exact"
+}
+$SelectedPython = $Python311.Trim()
+$SelectedVersion = Get-PythonVersion $SelectedPython
+if ($SelectedVersion -notmatch '^3\.11\.') {
+    throw "Python 3.11 is required, but py -3.11 resolved to Python $SelectedVersion. Reinstall Python 3.11."
 }
 
 if ($HasExistingVenv) {
-    $SelectedPython = $VenvPython
-    $SelectedVersion = Get-PythonVersion $SelectedPython
-    if ($SelectedVersion -notmatch '^3\.(11|12|13)\.') {
-        throw "Existing .venv uses Python $SelectedVersion. Rename or remove .venv, then rerun with Python 3.11 installed."
+    $VenvVersion = Get-PythonVersion $VenvPython
+    if ($VenvVersion -notmatch '^3\.11\.') {
+        throw "Existing .venv uses Python $VenvVersion. Delete or rename .venv, then rerun this script to create a Python 3.11 environment."
     }
-    Write-Host "Using existing virtual environment: $VenvDir (Python $SelectedVersion)"
+    Write-Host "Using existing virtual environment: $VenvDir (Python $VenvVersion)"
 } else {
-    $Python311 = & py -3.11 -c 'import sys; print(sys.executable)'
-    Assert-LastExitCode "Locating Python 3.11"
-    if (-not $Python311) {
-        throw "Python 3.11 was not found. Install it from python.org and rerun this script."
-    }
-    $SelectedPython = $Python311.Trim()
-    $SelectedVersion = Get-PythonVersion $SelectedPython
     Write-Host "Found Python $SelectedVersion at $SelectedPython"
 }
 
@@ -62,6 +72,7 @@ if ($CheckOnly) {
     Write-Host "Python: $SelectedVersion"
     Write-Host "Virtual environment exists: $HasExistingVenv"
     Write-Host "FFmpeg available: $([bool]$FfmpegCommand)"
+    Write-Host "Required FFmpeg version: $FfmpegTargetVersion"
     Write-Host "winget available: $([bool]$WingetCommand)"
     exit 0
 }
@@ -79,10 +90,10 @@ Assert-LastExitCode "Upgrading pip, setuptools, and wheel"
 
 if ($InstallFFmpeg -and -not $FfmpegCommand) {
     if (-not $WingetCommand) {
-        throw "winget was not found. Install FFmpeg 7 with shared libraries manually and add its bin directory to PATH."
+        throw "winget was not found. Install FFmpeg $FfmpegTargetVersion with shared libraries manually and add its bin directory to PATH."
     }
-    & winget install --id Gyan.FFmpeg.Shared --exact --accept-package-agreements --accept-source-agreements
-    Assert-LastExitCode "Installing FFmpeg"
+    & winget install --id Gyan.FFmpeg.Shared --exact --version $FfmpegTargetVersion --accept-package-agreements --accept-source-agreements
+    Assert-LastExitCode "Installing FFmpeg $FfmpegTargetVersion"
     Write-Warning "FFmpeg was installed. Reopen PowerShell if ffmpeg is not visible in the current terminal."
 }
 

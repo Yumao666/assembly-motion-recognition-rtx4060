@@ -35,7 +35,7 @@
 ## 环境基线
 
 - Windows 10/11，Python 3.11。
-- PyTorch 2.11、TorchVision 0.26、TorchCodec 0.11、CUDA 12.8、FFmpeg 7。
+- PyTorch 2.11、TorchVision 0.26、TorchCodec 0.11、CUDA 12.8、FFmpeg 7.1.1 Shared。
 - 推荐硬件：RTX 4060 Laptop 8 GB。
 - 项目虚拟环境默认位于 `.venv`，不要把虚拟环境提交到 Git。
 - 评估、推理和导出从项目检查点加载时不得再次下载 Kinetics 权重；只有新训练且 `model.pretrained=true` 时加载预训练权重。

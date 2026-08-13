@@ -10,3 +10,8 @@ def test_setup_windows_is_ascii_for_powershell_51_compatibility():
     assert "[switch]$CheckOnly" in text
     assert "-ExecutionPolicy" not in text
     assert "Assert-LastExitCode" in text
+    assert "Python.Python.3.11" in text
+    assert "Existing .venv uses Python" in text
+    assert "existing .venv cannot run without it" in text
+    assert "$FfmpegTargetVersion = \"7.1.1\"" in text
+    assert "--version $FfmpegTargetVersion" in text

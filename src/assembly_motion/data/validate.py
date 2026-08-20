@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from ..labels import LabelMap
 from .io import SEGMENT_FIELDS, SPLIT_FIELDS, VIDEO_FIELDS, probe_video, read_csv, sha256_file
+from .sampling import background_gap_candidates
 
 
 @dataclass
@@ -41,6 +43,9 @@ def validate_dataset(
     data_root: str | Path | None = None,
     verify_hashes: bool = False,
     probe_videos: bool = True,
+    window_s: float = 2.0,
+    background_guard_s: float = 0.25,
+    background_stride_s: float = 1.0,
 ) -> ValidationReport:
     report = ValidationReport()
     videos_path = Path(videos_csv)
@@ -87,9 +92,11 @@ def validate_dataset(
             continue
         try:
             declared_duration = float(row["duration_s"])
+            if not math.isfinite(declared_duration) or declared_duration <= 0:
+                raise ValueError("声明时长必须是有限正数")
             if probe_videos:
                 info = probe_video(video_path)
-                if info.duration_s <= 0 or info.width <= 0 or info.height <= 0:
+                if info.duration_s <= 0 or info.fps <= 0 or info.width <= 0 or info.height <= 0:
                     report.errors.append(f"损坏或无法读取的视频：{video_path}")
                     continue
                 if abs(info.duration_s - declared_duration) > max(0.25, 2 / max(info.fps, 1)):
@@ -112,6 +119,7 @@ def validate_dataset(
                 report.errors.append(f"SHA256 不一致：{video_id}")
 
     class_counts = Counter()
+    class_counts_by_split: dict[str, Counter] = defaultdict(Counter)
     intervals: dict[str, list[tuple[float, float, str]]] = defaultdict(list)
     for row_index, row in enumerate(segments, start=2):
         video_id = row["video_id"]
@@ -128,12 +136,21 @@ def validate_dataset(
             report.errors.append(f"segments.csv 第 {row_index} 行起止时间不是数字")
             continue
         duration = info_by_id[video_id][1]
-        if start_s < 0 or end_s <= start_s or end_s > duration + 0.05:
+        if (
+            not math.isfinite(start_s)
+            or not math.isfinite(end_s)
+            or start_s < 0
+            or end_s <= start_s
+            or end_s > duration + 0.05
+        ):
             report.errors.append(
                 f"segments.csv 第 {row_index} 行越界：[{start_s}, {end_s}] / {duration:.3f}s"
             )
             continue
         class_counts[label] += 1
+        subject = info_by_id[video_id][0]["subject_id"].strip()
+        if subject in split_map:
+            class_counts_by_split[split_map[subject]][label] += 1
         intervals[video_id].append((start_s, end_s, label))
 
     for video_id, items in intervals.items():
@@ -145,7 +162,59 @@ def validate_dataset(
                     f"{current[2]} [{current[0]}, {current[1]}]"
                 )
 
-    absent = [label.key for label in labels.labels if class_counts[label.key] == 0]
+    required_actions = [label.key for label in labels.labels if label.key != "background"]
+    for split in ("train", "val"):
+        if not subjects.get(split):
+            report.errors.append(f"{split} split 没有主体")
+            continue
+        missing = [key for key in required_actions if class_counts_by_split[split][key] == 0]
+        if missing:
+            report.errors.append(f"{split} split 缺少动作类别：{', '.join(missing)}")
+
+    background_candidates_by_split: Counter = Counter()
+    background_eligible_gaps_by_split: Counter = Counter()
+    background_short_gaps_by_split: Counter = Counter()
+    background_candidates_by_video: dict[str, int] = {}
+    for video_id, (video, duration_s) in info_by_id.items():
+        subject = video["subject_id"].strip()
+        if subject not in split_map:
+            continue
+        actions = [
+            (start_s, end_s)
+            for start_s, end_s, label in intervals.get(video_id, [])
+            if label != "background"
+        ]
+        try:
+            candidates, gaps = background_gap_candidates(
+                duration_s,
+                actions,
+                window_s=window_s,
+                guard_s=background_guard_s,
+                stride_s=background_stride_s,
+            )
+            split = split_map[subject]
+            background_candidates_by_split[split] += len(candidates)
+            background_candidates_by_video[video_id] = len(candidates)
+            background_eligible_gaps_by_split[split] += sum(
+                bool(item["eligible"]) for item in gaps
+            )
+            background_short_gaps_by_split[split] += sum(
+                not bool(item["eligible"]) for item in gaps
+            )
+        except ValueError as exc:
+            report.errors.append(f"视频 {video_id} 无法计算背景窗口：{exc}")
+    for split in ("train", "val"):
+        if subjects.get(split) and background_candidates_by_split[split] == 0:
+            report.errors.append(
+                f"{split} split 没有可用背景窗口；动作之间需保留至少 "
+                f"{window_s + 2 * background_guard_s:.2f} 秒空白"
+            )
+    absent = [
+        label.key
+        for label in labels.labels
+        if class_counts[label.key] == 0
+        and not (label.key == "background" and sum(background_candidates_by_split.values()) > 0)
+    ]
     if absent:
         report.warnings.append(f"无样本类别：{', '.join(absent)}")
     report.stats = {
@@ -153,6 +222,13 @@ def validate_dataset(
         "segments": len(segments),
         "class_counts": dict(class_counts),
         "subjects_by_split": {key: len(value) for key, value in subjects.items()},
+        "class_counts_by_split": {
+            split: dict(class_counts_by_split[split]) for split in ("train", "val", "test")
+        },
+        "background_candidates_by_split": dict(background_candidates_by_split),
+        "background_candidates_by_video": background_candidates_by_video,
+        "background_eligible_gaps_by_split": dict(background_eligible_gaps_by_split),
+        "background_short_gaps_by_split": dict(background_short_gaps_by_split),
     }
     return report
 

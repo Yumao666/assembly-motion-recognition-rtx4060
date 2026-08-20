@@ -57,7 +57,12 @@ def segment_iou(first: dict, second: dict) -> float:
     return intersection / union if union > 0 else 0.0
 
 
-def segment_metrics(ground_truth: list[dict], predictions: list[dict], iou_threshold: float = 0.5) -> dict:
+def segment_metrics(
+    ground_truth: list[dict],
+    predictions: list[dict],
+    iou_threshold: float = 0.5,
+    duration_s: float | None = None,
+) -> dict:
     matched_truth: set[int] = set()
     matches: list[tuple[int, int]] = []
     for prediction_index, prediction in sorted(
@@ -80,6 +85,8 @@ def segment_metrics(ground_truth: list[dict], predictions: list[dict], iou_thres
     recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     boundary_errors = []
+    start_delays = []
+    completion_delays = []
     for truth_index, prediction_index in matches:
         truth, prediction = ground_truth[truth_index], predictions[prediction_index]
         boundary_errors.extend(
@@ -88,12 +95,30 @@ def segment_metrics(ground_truth: list[dict], predictions: list[dict], iou_thres
                 abs(float(truth["end_s"]) - float(prediction["end_s"])),
             ]
         )
+        start_delays.append(float(prediction["start_s"]) - float(truth["start_s"]))
+        completion_delays.append(float(prediction["end_s"]) - float(truth["end_s"]))
+    false_triggers_per_hour = None
+    if duration_s is not None and duration_s > 0:
+        false_triggers_per_hour = false_positive / (duration_s / 3600.0)
     return {
         "segment_f1_iou_0.5": f1,
         "segment_precision": precision,
         "segment_recall": recall,
         "matched_segments": true_positive,
         "boundary_mae_s": float(np.mean(boundary_errors)) if boundary_errors else None,
+        "start_detection_delay_mean_s": float(np.mean(start_delays)) if start_delays else None,
+        "start_detection_delay_p50_s": float(np.percentile(start_delays, 50)) if start_delays else None,
+        "start_detection_delay_p95_s": float(np.percentile(start_delays, 95)) if start_delays else None,
+        "completion_delay_mean_s": (
+            float(np.mean(completion_delays)) if completion_delays else None
+        ),
+        "completion_delay_p50_s": (
+            float(np.percentile(completion_delays, 50)) if completion_delays else None
+        ),
+        "completion_delay_p95_s": (
+            float(np.percentile(completion_delays, 95)) if completion_delays else None
+        ),
+        "false_triggers_per_hour": false_triggers_per_hour,
     }
 
 
@@ -107,6 +132,9 @@ def save_metrics(metrics: dict, output_dir: str | Path, prefix: str = "metrics")
     if matrix.size:
         np.savetxt(output_dir / f"{prefix}_confusion.csv", matrix, delimiter=",", fmt="%d")
         try:
+            import matplotlib
+
+            matplotlib.use("Agg", force=True)
             import matplotlib.pyplot as plt
 
             figure, axis = plt.subplots(figsize=(8, 7))
@@ -120,7 +148,7 @@ def save_metrics(metrics: dict, output_dir: str | Path, prefix: str = "metrics")
             figure.tight_layout()
             figure.savefig(output_dir / f"{prefix}_confusion.png", dpi=160)
             plt.close(figure)
-        except (ImportError, KeyError, OSError, RuntimeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - optional plot must never abort metrics
             (output_dir / f"{prefix}_confusion_plot_warning.txt").write_text(
                 f"可选 PNG 混淆矩阵未生成：{exc}\nCSV 与 JSON 指标不受影响。\n",
                 encoding="utf-8",

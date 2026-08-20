@@ -1,66 +1,45 @@
-version: 1
+version: 3
 unknown_key: unknown
 labels:
   - id: 0
     key: background
     name_zh: 背景/过渡
     name_en: background/transition
-    start: 无明确装配目的的静止、等待或动作间过渡开始
+    start: 无明确装配目的的静止、等待、动作间过渡或模拟机器人工作阶段开始
     end: 下一个有目的动作开始
-    confusions: [inspect_result]
+    confusions: [confirm_ready]
   - id: 1
     key: pick_part
     name_zh: 取零件
     name_en: pick part
     start: 手有目的地离开静止状态并朝零件移动
     end: 零件被稳定拿起并开始离开原存放位置
-    confusions: [pick_tool, place_part]
+    confusions: [align_and_join_part]
   - id: 2
-    key: place_part
-    name_zh: 放置零件
-    name_en: place part
-    start: 持有零件的手朝目标放置区移动
-    end: 零件接触目标区域且手释放或停止支撑
-    confusions: [pick_part, align_part]
+    key: align_and_join_part
+    name_zh: 对齐并装合零件
+    name_en: align and join part
+    start: 操作者持有刚性零件接近装配接口并开始调整相对位置或方向
+    end: 零件完成插入、卡合或按压并达到目标位置，操作者释放压力
+    confusions: [pick_part, route_flexible_part]
   - id: 3
-    key: pick_tool
-    name_zh: 取工具
-    name_en: pick tool
-    start: 手有目的地朝工具区移动
-    end: 工具被稳定拿起并离开原位置
-    confusions: [pick_part]
+    key: route_flexible_part
+    name_zh: 布置柔性件
+    name_en: route flexible part
+    start: 操作者开始引导电线、软管、线束或柔性带进入规定路径
+    end: 柔性件进入目标路径或连接位置，操作者停止主动引导；此时组件仍可由另一只手支撑
+    confusions: [align_and_join_part, place_part]
   - id: 4
-    key: align_part
-    name_zh: 对齐零件
-    name_en: align part
-    start: 两个待装配对象接近且开始调整相对位姿
-    end: 接口轴线或接触位置达到可插接/紧固状态
-    confusions: [place_part, insert_part]
+    key: place_part
+    name_zh: 放下零件
+    name_en: place part
+    start: 柔性件布置完成后，操作者开始将仍由手支撑的零件或组件放向指定位置
+    end: 零件或组件在指定位置稳定接触，双手已完全释放
+    confusions: [route_flexible_part, confirm_ready, background]
   - id: 5
-    key: insert_part
-    name_zh: 插接零件
-    name_en: insert part
-    start: 已对齐零件沿接口方向发生明确插入运动
-    end: 插入达到目标深度或操作者释放零件
-    confusions: [align_part, press_clip]
-  - id: 6
-    key: tighten_screw
-    name_zh: 拧紧螺丝
-    name_en: tighten screw
-    start: 工具与紧固件接触并开始连续旋转/驱动
-    end: 驱动停止且工具离开紧固件或扭矩完成
-    confusions: [pick_tool, inspect_result]
-  - id: 7
-    key: press_clip
-    name_zh: 按压卡扣
-    name_en: press clip
-    start: 手指或工具朝卡扣施加明确按压力
-    end: 卡扣进入锁止位置且压力释放
-    confusions: [insert_part]
-  - id: 8
-    key: inspect_result
-    name_zh: 检查结果
-    name_en: inspect result
-    start: 操作者有目的地观察、触摸或晃动成品以检查状态
-    end: 检查动作停止并转入下一操作或静止
-    confusions: [background, align_part]
+    key: confirm_ready
+    name_zh: 确认就绪
+    name_en: confirm ready
+    start: 放下零件完成后，双手先退出主要操作区；约定的右手张掌动作开始时
+    end: 张掌动作稳定保持至少0.75秒后释放
+    confusions: [background]

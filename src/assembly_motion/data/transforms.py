@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 
@@ -17,6 +18,38 @@ KINETICS_MC3 = Normalization(
     std=(0.22803, 0.22145, 0.216989),
 )
 KINETICS_MVIT = Normalization(mean=(0.45, 0.45, 0.45), std=(0.225, 0.225, 0.225))
+
+
+def validate_workzone_roi(roi) -> tuple[float, float, float, float]:
+    if not isinstance(roi, (list, tuple)) or len(roi) != 4:
+        raise ValueError("input.workzone_roi 必须是 [x, y, width, height]")
+    x, y, width, height = (float(value) for value in roi)
+    if not all(math.isfinite(value) for value in (x, y, width, height)):
+        raise ValueError("工位ROI坐标必须是有限数值")
+    if min(x, y, width, height) < 0 or width <= 0 or height <= 0:
+        raise ValueError("工位ROI坐标不能为负，宽高必须大于0")
+    if x + width > 1.000001 or y + height > 1.000001:
+        raise ValueError("工位ROI必须完整位于画面内")
+    return x, y, width, height
+
+
+def crop_workzone_frames(
+    frames_rgb: list[np.ndarray], crop_mode: str = "full", workzone_roi=None
+) -> list[np.ndarray]:
+    if crop_mode == "full":
+        return frames_rgb
+    if crop_mode != "workzone":
+        raise ValueError("input.crop_mode 只能是 full 或 workzone")
+    x, y, width, height = validate_workzone_roi(workzone_roi)
+    cropped = []
+    for frame in frames_rgb:
+        frame_height, frame_width = frame.shape[:2]
+        x1 = min(frame_width - 1, max(0, round(x * frame_width)))
+        y1 = min(frame_height - 1, max(0, round(y * frame_height)))
+        x2 = min(frame_width, max(x1 + 1, round((x + width) * frame_width)))
+        y2 = min(frame_height, max(y1 + 1, round((y + height) * frame_height)))
+        cropped.append(frame[y1:y2, x1:x2])
+    return cropped
 
 
 def _resize_shorter_side(video, shorter: int):
@@ -38,12 +71,19 @@ def video_to_tensor(
     normalization: Normalization,
     training: bool = False,
     augmentation: dict | None = None,
+    input_config: dict | None = None,
 ):
     import torch
 
     if not frames_rgb:
         raise ValueError("视频片段不包含帧")
     augmentation = augmentation or {}
+    input_config = input_config or {}
+    frames_rgb = crop_workzone_frames(
+        frames_rgb,
+        crop_mode=str(input_config.get("crop_mode", "full")),
+        workzone_roi=input_config.get("workzone_roi", [0.0, 0.0, 1.0, 1.0]),
+    )
     array = np.stack(frames_rgb).copy()
     video = torch.from_numpy(array).permute(0, 3, 1, 2).float().div_(255.0)
     if image_size == 112:

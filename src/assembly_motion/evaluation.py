@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .checkpoint import load_checkpoint
+from .checkpoint import load_checkpoint, validate_checkpoint_compatibility
 from .data.dataset import PoseClipDataset, VideoClipDataset
 from .data.io import read_csv
 from .labels import LabelMap
@@ -23,7 +23,9 @@ def evaluate_checkpoint(config: dict, labels_path: str | Path, checkpoint_path: 
     bundle = build_model(config, len(labels), load_pretrained=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     bundle.model.to(device)
-    checkpoint = load_checkpoint(checkpoint_path, bundle.model, device=device)
+    checkpoint = load_checkpoint(checkpoint_path, device=device)
+    validate_checkpoint_compatibility(checkpoint, bundle.name, labels.to_dict(), config)
+    bundle.model.load_state_dict(checkpoint["model_state"])
     if bundle.modality == "pose":
         dataset = PoseClipDataset(config["data"]["clips_csv"], config["data"]["pose_cache_dir"], split)
     else:
@@ -34,6 +36,7 @@ def evaluate_checkpoint(config: dict, labels_path: str | Path, checkpoint_path: 
             bundle.num_frames,
             bundle.image_size,
             window_s=float(config["data"].get("window_s", 2.0)),
+            input_config=config.get("input", {}),
         )
     loader = DataLoader(
         dataset,
@@ -134,7 +137,12 @@ def evaluate_timeline(
         "frame_macro_f1": frame_metrics["macro_f1"],
         "frame_balanced_accuracy": frame_metrics["balanced_accuracy"],
         "frame_metrics": frame_metrics,
-        **segment_metrics(truth_actions, predicted_actions, iou_threshold=0.5),
+        **segment_metrics(
+            truth_actions,
+            predicted_actions,
+            iou_threshold=0.5,
+            duration_s=duration_s,
+        ),
     }
     output_dir = Path(output_dir)
     save_metrics(result, output_dir, "timeline_metrics")

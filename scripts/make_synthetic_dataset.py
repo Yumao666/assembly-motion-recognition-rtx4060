@@ -12,13 +12,10 @@ import numpy as np
 LABELS = [
     "background",
     "pick_part",
+    "align_and_join_part",
+    "route_flexible_part",
     "place_part",
-    "pick_tool",
-    "align_part",
-    "insert_part",
-    "tighten_screw",
-    "press_clip",
-    "inspect_result",
+    "confirm_ready",
 ]
 
 
@@ -95,10 +92,11 @@ def write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="生成不含真人信息的微型动作测试视频")
     parser.add_argument("--data-root", default="data")
-    parser.add_argument("--fps", type=int, default=15)
+    parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=320)
     parser.add_argument("--height", type=int, default=240)
     parser.add_argument("--segment-seconds", type=float, default=1.2)
+    parser.add_argument("--background-seconds", type=float, default=3.0)
     args = parser.parse_args()
     root = Path(args.data_root).resolve()
     video_dir = root / "synthetic"
@@ -106,6 +104,7 @@ def main() -> int:
     video_dir.mkdir(parents=True, exist_ok=True)
     videos, segments, splits = [], [], []
     total_frames_per_segment = round(args.segment_seconds * args.fps)
+    background_frames = round(args.background_seconds * args.fps)
     for subject_index, (split, subject) in enumerate(
         (("train", "synth_train"), ("val", "synth_val"), ("test", "synth_test"))
     ):
@@ -116,8 +115,11 @@ def main() -> int:
         )
         if not writer.isOpened():
             raise RuntimeError(f"无法创建合成视频：{video_path}")
-        for label_id, label in enumerate(LABELS):
-            start_s = label_id * args.segment_seconds
+        for frame_index in range(background_frames):
+            writer.write(draw_frame(0, frame_index / max(1, background_frames - 1), args.width, args.height, subject_index, subject))
+        for action_index, label in enumerate(LABELS[1:]):
+            label_id = action_index + 1
+            start_s = args.background_seconds + action_index * args.segment_seconds
             for frame_index in range(total_frames_per_segment):
                 phase = frame_index / max(1, total_frames_per_segment - 1)
                 writer.write(
@@ -134,7 +136,7 @@ def main() -> int:
                 {
                     "video_id": video_id,
                     "start_s": f"{start_s:.6f}",
-                    "end_s": f"{(label_id + 1) * args.segment_seconds:.6f}",
+                    "end_s": f"{start_s + args.segment_seconds:.6f}",
                     "label": label,
                     "hand": "none",
                     "object": "synthetic_shape",
@@ -142,8 +144,10 @@ def main() -> int:
                     "quality": "synthetic_test_only",
                 }
             )
+        for frame_index in range(background_frames):
+            writer.write(draw_frame(0, frame_index / max(1, background_frames - 1), args.width, args.height, subject_index, subject))
         writer.release()
-        duration = len(LABELS) * args.segment_seconds
+        duration = 2 * args.background_seconds + (len(LABELS) - 1) * args.segment_seconds
         videos.append(
             {
                 "video_id": video_id,

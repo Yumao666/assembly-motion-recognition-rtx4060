@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>装配动作视频标注</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div><h1>装配动作视频标注</h1><p id="videoInfo">正在载入…</p></div>
+    <button id="save" class="primary">保存 CSV <kbd>Ctrl</kbd>+<kbd>S</kbd></button>
+  </header>
+  <main>
+    <section class="playerPanel">
+      <div id="stage">
+        <video id="video" preload="metadata"></video>
+      </div>
+      <div class="transport">
+        <button id="play">播放/暂停 <kbd>Space</kbd></button>
+        <button id="back">−1帧</button><button id="forward">+1帧</button>
+        <span id="clock">00:00.000 / 00:00.000</span>
+        <label>速度 <select id="rate"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></label>
+      </div>
+      <div id="timeline"><div id="segmentsTrack"></div><input id="seek" type="range" min="0" max="1" step="0.001" value="0"></div>
+      <div class="marking">
+        <button id="markIn">设入点 <kbd>I</kbd></button><input id="inTime" type="number" min="0" step="0.001">
+        <button id="markOut">设出点 <kbd>O</kbd></button><input id="outTime" type="number" min="0" step="0.001">
+        <select id="label"></select>
+        <button id="add" class="primary">添加片段 <kbd>Enter</kbd></button>
+      </div>
+      <p class="hint">只标注动作起止时间和类别；所有视频按 video_id 合并到同一个汇总 segments.csv，未标注的足够长空白区间会在预处理时自动生成背景样本。</p>
+      <div id="status" role="status"></div>
+    </section>
+    <aside>
+      <div class="asideTitle"><h2>动作片段</h2><span id="count"></span></div>
+      <div id="list"></div>
+    </aside>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

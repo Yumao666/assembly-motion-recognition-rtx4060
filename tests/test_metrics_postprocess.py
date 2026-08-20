@@ -6,9 +6,10 @@ from assembly_motion.inference.postprocess import (
     ProbabilityEMA,
     WindowPrediction,
     classify_probabilities,
+    confidence_for_output,
     windows_to_segments,
 )
-from assembly_motion.metrics import classification_metrics, segment_metrics
+from assembly_motion.metrics import classification_metrics, save_metrics, segment_metrics
 
 
 def test_classification_metrics_macro_f1():
@@ -18,6 +19,14 @@ def test_classification_metrics_macro_f1():
     assert result["confusion_matrix"] == [[1, 1], [0, 2]]
 
 
+def test_confusion_plot_uses_headless_backend(tmp_path):
+    metrics = classification_metrics([0, 1], [0, 1], 2, ["a", "b"])
+    save_metrics(metrics, tmp_path, "headless")
+    assert (tmp_path / "headless.json").is_file()
+    assert (tmp_path / "headless_confusion.csv").is_file()
+    assert (tmp_path / "headless_confusion.png").is_file()
+
+
 def test_ema_and_unknown_are_distinct_from_background():
     ema = ProbabilityEMA(0.5)
     assert np.allclose(ema.update([1.0, 0.0]), [1.0, 0.0])
@@ -25,6 +34,12 @@ def test_ema_and_unknown_are_distinct_from_background():
     assert np.allclose(smooth, [0.5, 0.5])
     label, label_id, confidence = classify_probabilities(smooth, ["background", "pick"], 0.6)
     assert (label, label_id, confidence) == ("unknown", None, 0.5)
+
+
+def test_stable_output_confidence_matches_the_displayed_class():
+    probabilities = np.array([0.1, 0.25, 0.65])
+    assert confidence_for_output(probabilities, 1, 0.65) == 0.25
+    assert confidence_for_output(probabilities, None, 0.65) == 0.65
 
 
 def test_short_unknown_gap_merges_equal_actions_and_short_action_rejected():

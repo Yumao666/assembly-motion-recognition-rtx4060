@@ -3,10 +3,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
 
 VIDEO_FIELDS = [
@@ -37,6 +39,7 @@ CLIP_FIELDS = [
     "end_s",
     "label",
     "label_id",
+    "sample_source",
 ]
 
 
@@ -86,8 +89,20 @@ def sha256_file(path: str | Path, chunk_size: int = 4 * 1024 * 1024) -> str:
     return digest.hexdigest()
 
 
+@lru_cache(maxsize=8)
 def find_program(name: str) -> str | None:
-    return shutil.which(name)
+    discovered = shutil.which(name)
+    if discovered:
+        return discovered
+    if os.name == "nt" and name.lower() in {"ffmpeg", "ffprobe"}:
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            packages = Path(local_app_data) / "Microsoft" / "WinGet" / "Packages"
+            executable = f"{name.lower()}.exe"
+            candidates = sorted(packages.glob(f"Gyan.FFmpeg.Shared_*/**/{executable}"))
+            if candidates:
+                return str(candidates[0])
+    return None
 
 
 def probe_video(path: str | Path) -> VideoInfo:
@@ -101,23 +116,43 @@ def probe_video(path: str | Path) -> VideoInfo:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=avg_frame_rate,width,height,nb_frames,codec_name:format=duration",
+            "stream=avg_frame_rate,width,height,nb_frames,codec_name,duration:format=duration",
             "-of",
             "json",
             str(path),
         ]
-        completed = subprocess.run(command, capture_output=True, text=True, check=True)
-        data = json.loads(completed.stdout)
-        stream = data["streams"][0]
-        rate = stream.get("avg_frame_rate", "0/1")
-        numerator, denominator = (float(value) for value in rate.split("/"))
-        fps = numerator / denominator if denominator else 0.0
-        duration = float(data.get("format", {}).get("duration") or 0.0)
-        frames = int(stream.get("nb_frames") or round(duration * fps))
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        if completed.returncode:
+            detail = completed.stderr.strip().splitlines()
+            message = detail[-1] if detail else f"ffprobe退出码 {completed.returncode}"
+            raise ValueError(f"无法探测视频 {path}：{message}")
+        try:
+            data = json.loads(completed.stdout)
+            streams = data.get("streams", [])
+            if not streams:
+                raise ValueError("文件中没有视频流")
+            stream = streams[0]
+            rate = str(stream.get("avg_frame_rate", "0/1"))
+            if "/" in rate:
+                numerator, denominator = (float(value) for value in rate.split("/", 1))
+                fps = numerator / denominator if denominator else 0.0
+            else:
+                fps = float(rate)
+            raw_duration = data.get("format", {}).get("duration") or stream.get("duration")
+            duration = float(raw_duration or 0.0)
+            raw_frames = stream.get("nb_frames")
+            frames = (
+                int(raw_frames)
+                if raw_frames not in {None, "", "N/A"}
+                else round(duration * fps)
+            )
+            width, height = int(stream["width"]), int(stream["height"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"ffprobe返回了无效视频信息：{path} ({exc})") from exc
         return VideoInfo(
             fps=fps,
-            width=int(stream["width"]),
-            height=int(stream["height"]),
+            width=width,
+            height=height,
             duration_s=duration,
             frame_count=frames,
             codec=str(stream.get("codec_name", "unknown")),

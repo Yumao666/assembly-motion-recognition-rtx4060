@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .checkpoint import load_checkpoint
+from .checkpoint import load_checkpoint, validate_checkpoint_compatibility
+from .labels import LabelMap
 from .models.registry import build_model
 
 
@@ -12,8 +13,13 @@ def export_onnx(config: dict, num_classes: int, checkpoint_path: str | Path, out
     name = config["model"]["name"]
     if name not in {"mc3_18", "pose_tcn"}:
         raise ValueError("仅 mc3_18 与 pose_tcn 作为默认 ONNX 导出目标；Transformer 保留 PyTorch FP16 推理")
+    labels = LabelMap.from_file(config["data"]["labels"])
+    if len(labels) != num_classes:
+        raise ValueError("导出类别数与labels.yaml不一致")
     bundle = build_model(config, num_classes, load_pretrained=False)
-    load_checkpoint(checkpoint_path, bundle.model)
+    checkpoint = load_checkpoint(checkpoint_path)
+    validate_checkpoint_compatibility(checkpoint, bundle.name, labels.to_dict(), config)
+    bundle.model.load_state_dict(checkpoint["model_state"])
     bundle.model.eval()
     if bundle.modality == "pose":
         example = torch.randn(

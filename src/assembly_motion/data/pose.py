@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +11,30 @@ from .sampling import centered_window, fill_short_pose_gaps, uniform_timestamps
 from .video import decode_frames
 
 POSE_LANDMARKS = 33 + 21 + 21
+
+
+def _pose_cache_signature(row: dict[str, str], num_frames: int, window_s: float) -> str:
+    source = Path(row["path"]).resolve()
+    stat = source.stat()
+    payload = {
+        "path": str(source),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "start_s": float(row["start_s"]),
+        "end_s": float(row["end_s"]),
+        "num_frames": int(num_frames),
+        "window_s": float(window_s),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _pose_cache_matches(path: Path, signature: str) -> bool:
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            return "signature" in data and str(data["signature"].item()) == signature
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def _landmark_array(landmarks, count: int) -> tuple[np.ndarray, np.ndarray]:
@@ -61,7 +87,8 @@ def build_pose_cache(
     created = 0
     for row in rows:
         destination = output_dir / f"{row['clip_id']}.npz"
-        if destination.exists():
+        signature = _pose_cache_signature(row, num_frames, window_s)
+        if destination.exists() and _pose_cache_matches(destination, signature):
             continue
         duration = probe_video(row["path"]).duration_s
         start_s, end_s = centered_window(
@@ -73,6 +100,11 @@ def build_pose_cache(
         times = uniform_timestamps(start_s, end_s, num_frames)
         frames = decode_frames(row["path"], times, backend=backend)
         features, observed = extract_pose_clip(frames)
-        np.savez_compressed(destination, pose=features, observed=observed)
+        np.savez_compressed(
+            destination,
+            pose=features,
+            observed=observed,
+            signature=np.asarray(signature),
+        )
         created += 1
     return created

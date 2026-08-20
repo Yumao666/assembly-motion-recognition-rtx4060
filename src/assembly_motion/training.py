@@ -4,7 +4,6 @@ import json
 import math
 import platform
 import random
-import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -12,10 +11,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibration import fit_temperature, select_unknown_threshold
-from .checkpoint import load_checkpoint, save_checkpoint
+from .calibration import fit_temperature
+from .checkpoint import load_checkpoint, save_checkpoint, validate_checkpoint_compatibility
 from .config import dump_yaml
 from .data.dataset import PoseClipDataset, VideoClipDataset
+from .data.io import find_program
 from .labels import LabelMap
 from .metrics import classification_metrics, save_metrics
 from .models.registry import build_model, set_backbone_trainable, split_parameter_groups
@@ -63,7 +63,7 @@ def _environment() -> dict:
         result["torchcodec"] = getattr(torchcodec, "__version__", "installed")
     except (ImportError, RuntimeError):
         result["torchcodec"] = None
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_program("ffmpeg")
     if ffmpeg:
         completed = subprocess.run(
             [ffmpeg, "-version"], capture_output=True, text=True, timeout=5, check=False
@@ -88,6 +88,7 @@ def build_dataset(config: dict, split: str, modality: str):
         window_s=float(data.get("window_s", 2.0)),
         augmentation=config.get("augmentation", {}),
         temporal_jitter_s=float(data.get("train_temporal_jitter_s", 0.0)),
+        input_config=config.get("input", {}),
     )
 
 
@@ -97,11 +98,23 @@ def _autocast(device, enabled: bool):
     return torch.amp.autocast(device_type=device.type, dtype=torch.float16, enabled=enabled)
 
 
+def _set_fully_frozen_modules_to_eval(model) -> None:
+    """Keep running statistics and dropout fixed inside a frozen backbone."""
+    for module in model.modules():
+        parameters = list(module.parameters())
+        if parameters and not any(parameter.requires_grad for parameter in parameters):
+            module.eval()
+
+
 def run_epoch(model, loader, device, criterion, optimizer=None, scaler=None, accumulation: int = 1, amp: bool = False):
     import torch
 
+    if accumulation < 1:
+        raise ValueError("gradient_accumulation 必须大于等于1")
     training = optimizer is not None
     model.train(training)
+    if training:
+        _set_fully_frozen_modules_to_eval(model)
     all_logits, all_targets = [], []
     total_loss = 0.0
     if training:
@@ -112,7 +125,9 @@ def run_epoch(model, loader, device, criterion, optimizer=None, scaler=None, acc
             with torch.set_grad_enabled(training), _autocast(device, amp):
                 logits = model(inputs)
                 loss = criterion(logits, targets)
-                scaled_loss = loss / accumulation
+                group_start = (batch_index // accumulation) * accumulation
+                group_size = min(accumulation, len(loader) - group_start)
+                scaled_loss = loss / group_size
             if training:
                 assert scaler is not None
                 scaler.scale(scaled_loss).backward()
@@ -150,6 +165,10 @@ def train_project(config: dict, labels_path: str | Path, run_name: str | None = 
     train_set = build_dataset(config, "train", bundle.modality)
     val_set = build_dataset(config, "val", bundle.modality)
     train_cfg = config["train"]
+    if int(train_cfg["epochs"]) < 1:
+        raise ValueError("train.epochs 必须大于等于1")
+    if int(train_cfg["batch_size"]) < 1:
+        raise ValueError("train.batch_size 必须大于等于1")
     loader_kwargs = {
         "batch_size": int(train_cfg["batch_size"]),
         "num_workers": int(config["data"].get("num_workers", 2)),
@@ -200,9 +219,21 @@ def train_project(config: dict, labels_path: str | Path, run_name: str | None = 
     start_epoch, best_metric, patience = 0, -1.0, 0
     resume = str(train_cfg.get("resume", "")).strip()
     if resume:
-        checkpoint = load_checkpoint(resume, bundle.model, optimizer, scheduler, device)
+        checkpoint = load_checkpoint(resume, device=device)
+        validate_checkpoint_compatibility(checkpoint, bundle.name, labels.to_dict(), config)
+        bundle.model.load_state_dict(checkpoint["model_state"])
+        if checkpoint.get("optimizer_state"):
+            optimizer.load_state_dict(checkpoint["optimizer_state"])
+        if checkpoint.get("scheduler_state"):
+            scheduler.load_state_dict(checkpoint["scheduler_state"])
         start_epoch = int(checkpoint["epoch"]) + 1
         best_metric = float(checkpoint["best_metric"])
+        if start_epoch >= epochs:
+            raise ValueError(
+                f"断点已完成到第 {start_epoch} 轮，但 train.epochs={epochs}；"
+                "请增大总轮数后再恢复训练"
+            )
+        set_backbone_trainable(bundle, start_epoch >= freeze_epochs)
 
     history = []
     latest_val = None
@@ -281,12 +312,26 @@ def train_project(config: dict, labels_path: str | Path, run_name: str | None = 
     if latest_val is not None:
         best = load_checkpoint(output_dir / "best.pt", bundle.model, device=device)
         _, val_logits, val_targets = run_epoch(bundle.model, val_loader, device, criterion, amp=amp)
-        temperature = fit_temperature(val_logits, val_targets)
-        shifted = val_logits / temperature
-        shifted -= shifted.max(axis=1, keepdims=True)
-        probabilities = np.exp(shifted) / np.exp(shifted).sum(axis=1, keepdims=True)
-        threshold = select_unknown_threshold(probabilities, val_targets, len(labels))
-        calibration = {"temperature": temperature, "threshold": threshold, "source": "validation"}
+        min_per_class = int(train_cfg.get("calibration_min_samples_per_class", 20))
+        validation_counts = np.bincount(val_targets, minlength=len(labels))
+        if len(validation_counts) == len(labels) and np.all(validation_counts >= min_per_class):
+            temperature = fit_temperature(val_logits, val_targets)
+            calibration = {
+                "temperature": temperature,
+                "threshold": float(config["inference"].get("threshold", 0.55)),
+                "source": "validation_temperature",
+                "status": "calibrated",
+                "samples_per_class": validation_counts.tolist(),
+            }
+        else:
+            calibration = {
+                "temperature": 1.0,
+                "threshold": float(config["inference"].get("threshold", 0.55)),
+                "source": "config",
+                "status": "skipped_insufficient_validation",
+                "minimum_samples_per_class": min_per_class,
+                "samples_per_class": validation_counts.tolist(),
+            }
         best["calibration"] = calibration
         torch.save(best, output_dir / "best.pt")
         (output_dir / "calibration.json").write_text(

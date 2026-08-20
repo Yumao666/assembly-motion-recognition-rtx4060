@@ -8,10 +8,10 @@
 
 ## 当前技术路线
 
-- 主任务：对 2 秒视频窗口进行九分类，连续推理时另设低置信度状态 `unknown`。
-- 九类标签：`background`、`pick_part`、`place_part`、`pick_tool`、`align_part`、`insert_part`、`tighten_screw`、`press_clip`、`inspect_result`。
+- 主任务：对 2 秒视频窗口进行六分类，连续推理时另设低置信度状态 `unknown`。
+- 版本3六类标签：`background`、`pick_part`、`align_and_join_part`、`route_flexible_part`、`place_part`、`confirm_ready`。
 - 标签 ID、中文名、动作边界和混淆负例以 `configs/labels.yaml` 为唯一事实源。
-- 默认模型：TorchVision `mvit_v2_s`，16 帧、224×224、Kinetics 预训练、RTX 4060 AMP。
+- 默认模型：TorchVision `mvit_v2_s`，16帧、224×224、Kinetics预训练、RTX 4060 AMP；正式固定工位优先使用`mvit_v2_s_workzone.yaml`。
 - 轻量模型：TorchVision `mc3_18`，16 帧、112×112，可导出 ONNX。
 - 姿态基线：`pose_tcn`，MediaPipe 身体与双手序列，仅用于 CPU/消融，不作为精细动作主模型。
 - 研究模型：官方 OpenGVLab `videomaev2_small`，需要本地上游源码与显式检查点；不得默认随机初始化或假定精度最高。
@@ -46,12 +46,17 @@
 .\.venv\Scripts\Activate.ps1
 assembly-motion --help
 
+assembly-motion annotate --config configs\mvit_v2_s.yaml --video VIDEO.mp4 --video-id VIDEO_ID
+assembly-motion web
+assembly-motion calibrate-workzone --config configs\mvit_v2_s_workzone.yaml --video VIDEO.mp4 --time 12.5 --output configs\station.local.yaml
+
 assembly-motion validate-data --config configs\mvit_v2_s.yaml --verify-hashes
 assembly-motion preprocess --config configs\mvit_v2_s.yaml
 assembly-motion train --config configs\mvit_v2_s.yaml --run-name baseline_v1
 assembly-motion evaluate --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --split test
 assembly-motion infer-video --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --input VIDEO.mp4 --output runs\inference
 assembly-motion infer-camera --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --camera 0
+assembly-motion robot-sim --events runs\inference\VIDEO_events.jsonl --workflow configs\hrc_workflow.yaml
 assembly-motion benchmark --config configs\mvit_v2_s.yaml --set model.pretrained=false --set train.batch_size=1
 ```
 
@@ -74,19 +79,25 @@ assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
 ## 数据与实验约束
 
 - `data/raw/` 原始视频只读，任何预处理都写入 `data/processed/`。
+- 人工标注优先使用 `assembly-motion annotate` 可视化工具；`segments.csv` 仍是训练接口。只标有意义动作，未标注间隙由预处理自动抽取背景；本项目不进行框标注，也不新建`boxes.csv`。
+- 工位ROI是每个固定相机的一次输入校准，使用`input.crop_mode/workzone_roi`并在训练、评估和推理中保持一致；它不是动作框。
 - 不在文件名、CSV 或日志中保存姓名、学号、电话等身份信息；使用 `S001` 形式的匿名主体 ID。
 - `splits.csv` 必须按 `subject_id` 隔离，同一主体的全部会话、视角和片段只能属于同一 split。
 - 不得将真实视频、身份映射、模型权重、虚拟环境或 `runs/` 提交到 Git。
-- 训练片段与推理使用统一 2 秒窗口。MC3/MViT 默认 16 帧，VideoMAE V2 可用 32 帧；离线/实时更新步长默认 0.5 秒。
+- 原始和派生视频统一1080p恒定30fps；训练片段与推理使用统一2秒窗口。MC3/MViT默认16帧，VideoMAE V2可用32帧；离线/实时更新步长默认0.5秒。
+- 自动背景窗口必须完全位于无动作区，并距动作边界至少0.25秒；每个split的背景数默认不超过非背景类别样本数中位数。
+- 正式配置的背景比例为2.0，底层函数为兼容旧调用仍默认1.0；`clips.csv`只含选中样本，全部候选必须写入`background_candidates.csv`并先按视频、再按空隙轮询。
+- 自动/显式背景行已经是完整安全窗口，不得再施加速度变化或时间中心扰动，以免越过保护区混入动作帧。
 - 水平翻转默认关闭，避免改变左右手、工具区和工位方向语义。
 - MediaPipe 只对前后有可靠点的 1–3 帧短缺口插值，并保留 `observed` 掩码；长缺口不得补造。
 - `unknown` 是推理拒识状态，不能与训练类别 `background` 合并。
+- 旧九类及版本2六类标注和检查点与版本3六类协议不兼容，不得自动映射或继续推理。
 - 不得在测试集调温度、阈值、EMA、最短片段、融合权重或模型超参数。
 - 真实数据缺失时只能报告工程烟雾测试，不得把合成数据准确率当成真实动作识别精度。
 
 ## 训练和指标约束
 
-- 默认训练：前 5 轮冻结主干，之后全量微调；AdamW；主干 LR `1e-4`、分类头 LR `1e-3`、权重衰减 `0.05`；5 轮 warmup、余弦退火、50 轮、标签平滑 `0.1`、10 轮早停。
+- 默认预训练RGB模型：前 5 轮冻结主干，之后全量微调；AdamW；主干 LR `1e-4`、分类头 LR `1e-3`、权重衰减 `0.05`；5 轮 warmup、余弦退火、50 轮、标签平滑 `0.1`、10 轮早停。随机初始化的`pose_tcn`不得冻结主干。
 - RTX 4060 默认 MViT：AMP、batch 2、梯度累积 4。显存不足时明确降低 batch 并相应增加累积，不得静默降低帧数或分辨率。
 - 核心指标：主体隔离测试集 Macro-F1；同时保留逐类 Precision/Recall/F1、Balanced Accuracy 和混淆矩阵。
 - 连续视频指标：帧级 Macro-F1、片段 F1@IoU=0.5、边界 MAE 和推理延迟。
@@ -95,15 +106,22 @@ assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
 ## 实时与离线推理约束
 
 - 离线和实时共用 EMA、校准阈值、最短片段和短间隔合并规则。
+- 推理结果同时包含立即更新的`candidate`和防抖后的`stable`；低置信candidate必须是`unknown`，机器人只能消费stable完成事件。
+- 验证集每类不足20条时跳过温度拟合并保存`temperature=1.0`；无OOD验证样本时不得声称unknown阈值已校准。
 - 实时入口必须保持采集、推理、显示三个执行单元以及容量受限的“只保留最新窗口”队列；不得改成无界队列。
 - 推理落后时丢弃旧任务，不能让摄像头显示持续积累延迟。
 - 输出至少包括标注视频、片段 CSV 和时间轴 JSON；改变格式时同步更新 README 和集成测试。
+- 离线推理还必须输出动作完成事件JSONL；`background/unknown`不产生事件。机器人模拟器只生成`simulated`任务请求，不得连接或驱动真实机器人。
+- `hrc-coordinator`必须等待`robot_task_completed/failed`确认并按event_id去重；正式门槛达标前`robot_requests_enabled`保持false，`robot-sim`可在进程内临时启用。
+- Windows UVC入口统一使用`data.camera_device.open_camera`，后端和FOURCC回退不得在collect/workzone/infer中各复制一套。
+- 公开权重使用Safetensors模型包、配置、标签、模型卡和SHA256；不得直接上传含优化器和本地路径的训练检查点。
+- 网页摄像头入口仍是实验性窗口预览，不是当前实时验收主链路；在完整复用公共状态机、事件协议和有界队列前，不得用于机器人联调结论。
 
 ## 修改规则
 
 - 开始修改前运行 `git status -sb`，保留用户已有修改，不覆盖无关文件。
 - 优先复用模型注册表、统一配置和公共后处理，不为单个入口复制一套预处理逻辑。
-- 增加标签或改变动作边界属于数据协议变更，必须同时更新 `labels.yaml`、README、示例与测试，并说明旧检查点不兼容。
+- 增加标签或改变动作边界属于数据协议变更，必须提升`labels.yaml`版本并同步更新README、示例与测试，说明旧检查点不兼容。
 - 新增模型必须在注册表中声明输入模态、帧数、尺寸和分类头参数组，并补模型输出维度测试。
 - 新增依赖时更新 `pyproject.toml` 和 Windows 安装说明；研究依赖应保持可选。
 - 修改完成后至少运行 Ruff 和相关 pytest；数据、训练或推理主链路变更时必须运行集成测试。

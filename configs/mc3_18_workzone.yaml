@@ -1,0 +1,4 @@
+base: mc3_18.yaml
+input:
+  crop_mode: workzone
+  workzone_roi: [0.08, 0.25, 0.84, 0.70]

@@ -1,0 +1,30 @@
+base: mc3_18_workzone.yaml
+project:
+  seed: 42
+  output_dir: ../runs/formal_mc3
+data:
+  root: ../data
+  videos_csv: ../data/metadata_formal/videos.csv
+  segments_csv: ../data/metadata_formal/segments.csv
+  splits_csv: ../data/metadata_formal/splits.csv
+  clips_csv: ../data/processed_formal/clips.csv
+  background_candidates_csv: ../data/processed_formal/background_candidates.csv
+  pose_cache_dir: ../data/processed_formal/poses
+  num_workers: 4
+background_sampling:
+  selection: stratified
+  target_per_class_ratio: 2.0
+train:
+  epochs: 50
+  freeze_backbone_epochs: 5
+  batch_size: 8
+  gradient_accumulation: 1
+  warmup_epochs: 5
+  early_stopping_patience: 10
+  calibration_min_samples_per_class: 20
+inference:
+  calibration_source: checkpoint
+  threshold: 0.55
+  ema_alpha: 0.6
+  min_segment_s: 0.75
+  merge_gap_s: 0.5

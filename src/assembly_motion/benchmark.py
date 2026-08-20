@@ -10,6 +10,8 @@ from .models.registry import build_model
 def benchmark_model(config: dict, num_classes: int, output_path: str | Path, backward: bool = True, warmup: int = 10, iterations: int = 30) -> dict:
     import torch
 
+    if warmup < 0 or iterations < 1:
+        raise ValueError("warmup不能小于0，iterations必须大于等于1")
     bundle = build_model(config, num_classes)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = bundle.model.to(device)

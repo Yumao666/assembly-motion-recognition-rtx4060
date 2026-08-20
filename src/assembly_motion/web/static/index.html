@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Assembly Motion Studio</title><link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <nav><a class="brand" href="#home"><span class="mark">A</span> Motion Studio</a><div class="navlinks"><a href="#train">训练</a><a href="#test">测试</a><a href="#live">实时识别</a><a href="#models">模型</a></div><span id="systemBadge" class="badge">检查系统…</span></nav>
+  <main>
+    <section id="home" class="hero"><div class="eyebrow">LOCAL AI WORKBENCH</div><h1>从一段视频，<br>到可用的动作模型。</h1><p>上传、标注、训练、评估与实时识别，全部在你的本地CPU/GPU完成。</p><div class="heroActions"><a class="button primary" href="#train">开始构建</a><a class="button ghost" href="#models">选择模型</a></div><div class="privacy">视频与模型只保存在本机 · 服务默认仅监听 127.0.0.1</div></section>
+
+    <section class="workspace"><div class="sectionHead"><div><span class="eyebrow">WORKSPACE</span><h2>一个项目，一条完整链路。</h2></div><div class="projectPicker"><select id="projectSelect"></select><button id="newProject" class="button small">新建项目</button></div></div>
+      <div class="overview"><div class="metric"><strong id="videoCount">0</strong><span>视频</span></div><div class="metric"><strong id="annotationCount">0</strong><span>动作片段</span></div><div class="metric"><strong id="checkpointCount">0</strong><span>已训练模型</span></div><div class="metric"><strong id="jobCount">0</strong><span>任务</span></div></div>
+    </section>
+
+    <section id="train"><div class="sectionHead"><div><span class="eyebrow">01 · TRAIN</span><h2>训练，从规范数据开始。</h2><p>上传训练、验证和测试主体视频，在线完成时间轴标注，再启动本地训练。</p></div></div>
+      <div class="grid two"><article class="card"><h3>上传视频</h3><form id="uploadForm"><label>视频文件<input id="uploadFile" type="file" accept="video/*" required></label><div class="formGrid"><label>视频ID<input id="uploadVideoId" placeholder="S001_take01" required></label><label>匿名主体ID<input id="uploadSubject" placeholder="S001" required></label><label>数据划分<select id="uploadSplit"><option value="train">训练 train</option><option value="val">验证 val</option><option value="test">测试 test</option></select></label><label>用途<select id="uploadRole"><option value="train">训练素材</option><option value="test">测试素材</option></select></label></div><button class="button primary" type="submit">上传到本机</button><progress id="uploadProgress" value="0" max="100"></progress></form></article>
+      <article class="card"><div class="cardHead"><div><h3>视频与标注</h3><p>当前分类模型不要求目标框。</p></div><button id="refreshVideos" class="iconButton">刷新</button></div><div id="videoList" class="list empty">还没有视频</div></article></div>
+      <article class="card trainCard"><div><h3>训练设置</h3><p>首次训练可能下载Kinetics预训练权重。正式训练前应确保每个split都有样本。</p></div><div class="trainControls"><label>模型<select id="trainModel"></select></label><label>轮数<input id="epochs" type="number" min="1" value="3"></label><label>Batch<input id="batch" type="number" min="1" value="1"></label><label>梯度累积<input id="accum" type="number" min="1" value="2"></label><button id="startTrain" class="button dark">校验并训练</button></div></article>
+    </section>
+
+    <section id="test"><div class="sectionHead"><div><span class="eyebrow">02 · TEST</span><h2>用新视频检验模型。</h2><p>选择已上传的测试视频和检查点。若视频已人工标注，系统会同时计算帧级与片段级指标。</p></div></div><article class="card actionCard"><label>测试视频<select id="testVideo"></select></label><label>模型<select id="testModel"></select></label><label>检查点<select id="testCheckpoint"></select></label><button id="startTest" class="button primary">开始离线识别</button></article><div id="testResult" class="resultPanel">任务完成后将在这里展示指标和输出目录。</div></section>
+
+    <section id="live"><div class="sectionHead"><div><span class="eyebrow">03 · LIVE</span><h2>让摄像头看懂当前动作。</h2><p>浏览器采集画面，本机PyTorch模型每0.5秒分析最近2秒。不会向外部服务器发送图像。</p></div></div><div class="liveGrid"><article class="cameraCard"><video id="camera" autoplay muted playsinline></video><canvas id="cameraCanvas" hidden></canvas><div class="liveOverlay"><span id="liveState" class="liveDot">未启动</span><strong id="liveLabel">—</strong><span id="liveConfidence">置信度 —</span></div></article><article class="card liveControl"><h3>实时会话</h3><label>摄像头<select id="cameraSelect"></select></label><label>模型<select id="liveModel"></select></label><label>检查点<select id="liveCheckpoint"></select></label><button id="startLive" class="button primary">启动摄像头识别</button><button id="stopLive" class="button ghost" disabled>停止</button><dl><div><dt>计算设备</dt><dd id="liveDevice">—</dd></div><div><dt>单窗口延迟</dt><dd id="liveLatency">—</dd></div><div><dt>更新频率</dt><dd>约 0.5 秒</dd></div></dl></article></div></section>
+
+    <section id="models"><div class="sectionHead"><div><span class="eyebrow">04 · MODELS</span><h2>按你的计算平台选择。</h2><p>模型和检查点必须配套使用。精度以你自己的主体隔离验证集为准。</p></div></div><div id="modelCards" class="modelGrid"></div></section>
+
+    <section><div class="sectionHead"><div><span class="eyebrow">ACTIVITY</span><h2>任务中心</h2></div><button id="refreshJobs" class="button small">刷新</button></div><div id="jobList" class="jobList empty">尚无任务</div></section>
+  </main>
+  <div id="toast"></div><footer>Assembly Motion Studio · 本地工程工作台</footer><script src="/assets/app.js"></script>
+</body></html>

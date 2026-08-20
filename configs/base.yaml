@@ -9,12 +9,27 @@ data:
   segments_csv: ../data/metadata/segments.csv
   splits_csv: ../data/metadata/splits.csv
   clips_csv: ../data/processed/clips.csv
+  background_candidates_csv: ../data/processed/background_candidates.csv
   labels: labels.yaml
   window_s: 2.0
   inference_stride_s: 0.5
   num_workers: 2
   train_temporal_jitter_s: 0.2
   pose_cache_dir: ../data/processed/poses
+  target_fps: 30
+  target_width: 1920
+  target_height: 1080
+
+background_sampling:
+  enabled: true
+  guard_s: 0.25
+  stride_s: 1.0
+  selection: stratified
+  target_per_class_ratio: 2.0
+
+input:
+  crop_mode: full
+  workzone_roi: [0.0, 0.0, 1.0, 1.0]
 
 model:
   name: mvit_v2_s
@@ -40,6 +55,7 @@ train:
   warmup_epochs: 5
   label_smoothing: 0.1
   early_stopping_patience: 10
+  calibration_min_samples_per_class: 20
   resume: ""
 
 augmentation:
@@ -54,6 +70,7 @@ augmentation:
 
 inference:
   threshold: 0.55
+  calibration_source: checkpoint
   ema_alpha: 0.6
   min_segment_s: 0.75
   merge_gap_s: 0.5

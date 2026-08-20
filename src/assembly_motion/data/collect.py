@@ -4,6 +4,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .camera_device import open_camera
 from .io import VIDEO_FIELDS, append_csv, probe_video, sha256_file
 
 
@@ -21,6 +22,8 @@ def collect_camera(
     fps: int = 30,
     width: int = 1920,
     height: int = 1080,
+    backend: str = "auto",
+    fourcc: str = "auto",
 ) -> list[Path]:
     try:
         import cv2
@@ -28,23 +31,31 @@ def collect_camera(
         raise RuntimeError("缺少 opencv-python") from exc
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    capture = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-    capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    capture.set(cv2.CAP_PROP_FPS, fps)
-    if not capture.isOpened():
-        raise RuntimeError(f"无法打开摄像头 {camera_index}")
+    capture, first_frame, camera_report = open_camera(
+        camera_index,
+        width,
+        height,
+        fps,
+        backend=backend,
+        fourcc=fourcc,
+        strict=True,
+    )
+    print(f"摄像头已通过正式采集格式检查：{camera_report}")
     writer = None
     current_path: Path | None = None
     started_at = 0.0
     recorded: list[Path] = []
     codec = cv2.VideoWriter_fourcc(*"avc1")
     print("按 R 开始/停止录制，按 Q 退出。原始视频不会被覆盖。")
+    pending_frame = first_frame
     try:
         while True:
-            ok, frame = capture.read()
-            if not ok:
-                raise RuntimeError("摄像头取帧失败")
+            if pending_frame is not None:
+                frame, pending_frame = pending_frame, None
+            else:
+                ok, frame = capture.read()
+                if not ok:
+                    raise RuntimeError("摄像头取帧失败")
             if writer is not None:
                 writer.write(frame)
                 elapsed = time.perf_counter() - started_at
@@ -60,6 +71,8 @@ def collect_camera(
                     if not writer.isOpened():
                         codec = cv2.VideoWriter_fourcc(*"mp4v")
                         writer = cv2.VideoWriter(str(current_path), codec, fps, (width, height))
+                        if writer.isOpened():
+                            print("警告：OpenCV没有可用H.264编码器，原始文件暂用MP4V；预处理会转为H.264。")
                     if not writer.isOpened():
                         raise RuntimeError("无法创建视频文件，请检查 OpenCV 编码器")
                     started_at = time.perf_counter()

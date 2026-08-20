@@ -1,8 +1,10 @@
 .venv/
+.venv_broken_*/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+*.csv.*.bak
 .ruff_cache/
 data/raw/*
 data/processed/*
@@ -12,8 +14,16 @@ data/metadata_synthetic/
 !data/processed/.gitkeep
 !data/synthetic/.gitkeep
 runs/
+weights/
+dist_weights/
 *.onnx
 *.pt
 *.pth
 *.ckpt
 external/
+*.local.md
+configs/*.local.yaml
+data/metadata_phone_trial/
+data/processed_phone_trial/
+data/web/
+runs/web/

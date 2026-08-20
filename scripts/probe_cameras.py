@@ -10,6 +10,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from assembly_motion.data.camera_device import open_camera, printable_fourcc
+
 
 def directshow_devices() -> list[str]:
     if platform.system() != "Windows":
@@ -27,15 +29,28 @@ def directshow_devices() -> list[str]:
         return []
 
 
-def probe_index(index: int, requested_width: int, requested_height: int, requested_fps: int, seconds: float) -> dict | None:
-    backend = cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY
-    capture = cv2.VideoCapture(index, backend)
-    if not capture.isOpened():
-        return None
-    capture.set(cv2.CAP_PROP_FRAME_WIDTH, requested_width)
-    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, requested_height)
-    capture.set(cv2.CAP_PROP_FPS, requested_fps)
-    timestamps, frame_shapes = [], []
+def probe_index(
+    index: int,
+    requested_width: int,
+    requested_height: int,
+    requested_fps: int,
+    seconds: float,
+    backend: str = "auto",
+    fourcc: str = "auto",
+) -> dict:
+    try:
+        capture, first_frame, open_report = open_camera(
+            index,
+            requested_width,
+            requested_height,
+            requested_fps,
+            backend=backend,
+            fourcc=fourcc,
+            strict=False,
+        )
+    except RuntimeError as exc:
+        return {"index": index, "status": "not_found", "error": str(exc)}
+    timestamps, frame_shapes = [time.perf_counter()], [first_frame.shape]
     started = time.perf_counter()
     try:
         while time.perf_counter() - started < seconds:
@@ -47,15 +62,13 @@ def probe_index(index: int, requested_width: int, requested_height: int, request
             timestamps.append((before + after) / 2)
             frame_shapes.append(frame.shape)
         fourcc_value = int(capture.get(cv2.CAP_PROP_FOURCC))
-        fourcc = "".join(chr((fourcc_value >> (8 * offset)) & 0xFF) for offset in range(4)).strip()
         intervals = np.diff(timestamps)
         return {
-            "index": index,
-            "backend": capture.getBackendName() if hasattr(capture, "getBackendName") else "unknown",
+            **open_report,
             "reported_width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
             "reported_height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
             "reported_fps": float(capture.get(cv2.CAP_PROP_FPS)),
-            "fourcc": fourcc or "unknown",
+            "reported_fourcc": printable_fourcc(fourcc_value),
             "frames_read": len(timestamps),
             "actual_fps": float(1.0 / intervals.mean()) if len(intervals) else 0.0,
             "interval_std_ms": float(intervals.std() * 1000) if len(intervals) else None,
@@ -96,17 +109,36 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--seconds", type=float, default=2.0)
+    parser.add_argument("--backend", choices=["auto", "dshow", "msmf", "any"], default="auto")
+    parser.add_argument("--fourcc", default="auto")
+    parser.add_argument("--stop-after-misses", type=int, default=3)
     parser.add_argument("--output", default="runs/camera_probe.json")
     args = parser.parse_args()
     report = {
         "pnp_camera_names": directshow_devices(),
         "opencv_devices": [],
+        "scan_results": [],
         "orbbec": probe_orbbec(),
     }
+    misses = 0
     for index in range(args.max_index + 1):
-        item = probe_index(index, args.width, args.height, args.fps, args.seconds)
-        if item:
+        item = probe_index(
+            index,
+            args.width,
+            args.height,
+            args.fps,
+            args.seconds,
+            backend=args.backend,
+            fourcc=args.fourcc,
+        )
+        report["scan_results"].append(item)
+        if item["status"] != "not_found":
             report["opencv_devices"].append(item)
+            misses = 0
+        else:
+            misses += 1
+            if misses >= max(1, args.stop_after_misses):
+                break
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

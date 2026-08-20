@@ -8,7 +8,14 @@ from pathlib import Path
 
 import numpy as np
 
-from .postprocess import OnlineTemporalState, ProbabilityEMA, classify_probabilities
+from ..data.io import sha256_file
+from ..hrc import ActionEventEmitter, write_events
+from .postprocess import (
+    OnlineTemporalState,
+    ProbabilityEMA,
+    classify_probabilities,
+    confidence_for_output,
+)
 from .predictor import ActionPredictor
 
 
@@ -31,6 +38,12 @@ def infer_camera(
     video_source: str | Path | None = None,
     headless: bool = False,
     max_seconds: float | None = None,
+    events_output: str | Path | None = None,
+    camera_backend: str = "auto",
+    camera_fourcc: str = "auto",
+    camera_width: int = 1920,
+    camera_height: int = 1080,
+    camera_fps: float = 30.0,
 ) -> dict:
     try:
         import cv2
@@ -39,10 +52,24 @@ def infer_camera(
 
     predictor = ActionPredictor(config, labels_path, checkpoint_path)
     source = str(video_source) if video_source is not None else camera_index
-    backend = cv2.CAP_DSHOW if video_source is None else cv2.CAP_ANY
-    capture = cv2.VideoCapture(source, backend)
-    if not capture.isOpened():
-        raise RuntimeError(f"无法打开视频源：{source}")
+    camera_report = None
+    pending_frame = None
+    if video_source is None:
+        from ..data.camera_device import open_camera
+
+        capture, pending_frame, camera_report = open_camera(
+            camera_index,
+            camera_width,
+            camera_height,
+            camera_fps,
+            backend=camera_backend,
+            fourcc=camera_fourcc,
+            strict=False,
+        )
+    else:
+        capture = cv2.VideoCapture(source, cv2.CAP_ANY)
+        if not capture.isOpened():
+            raise RuntimeError(f"无法打开视频源：{source}")
 
     fps = float(capture.get(cv2.CAP_PROP_FPS)) or 30.0
     inference_cfg = config["inference"]
@@ -56,15 +83,29 @@ def infer_camera(
     capture_done = threading.Event()
     errors: list[Exception] = []
     stats = {"frames": 0}
+    emitted_events = []
+    event_path = Path(events_output) if events_output else None
+    if event_path:
+        write_events(event_path, [])
+    event_emitter = ActionEventEmitter(
+        source_id=Path(video_source).stem if video_source is not None else f"camera_{camera_index}",
+        model_name=predictor.bundle.name,
+        checkpoint_sha256=sha256_file(checkpoint_path),
+    )
     started = time.perf_counter()
 
     def capture_worker() -> None:
+        nonlocal pending_frame
         buffer: deque = deque(maxlen=max(2, round(window_s * fps)))
         next_inference_s = window_s
         frame_count = 0
         try:
             while not stop_event.is_set():
-                ok, frame_bgr = capture.read()
+                if pending_frame is not None:
+                    frame_bgr, pending_frame = pending_frame, None
+                    ok = True
+                else:
+                    ok, frame_bgr = capture.read()
                 if not ok:
                     break
                 elapsed = time.perf_counter() - started
@@ -105,18 +146,40 @@ def infer_camera(
                     continue
                 probabilities, latency_ms = predictor.predict(sampled_frames)
                 smoothed = ema.update(probabilities)
-                raw_label, raw_label_id, confidence = classify_probabilities(
+                raw_label, raw_label_id, raw_confidence = classify_probabilities(
                     smoothed, predictor.label_keys, predictor.threshold
                 )
-                label, label_id, state = temporal_state.update(
-                    max(0.0, timestamp_s - window_s / 2), raw_label, raw_label_id
+                center_timestamp = max(0.0, timestamp_s - window_s / 2)
+                stable_label, stable_label_id, state = temporal_state.update(
+                    center_timestamp, raw_label, raw_label_id
                 )
+                stable_confidence = confidence_for_output(
+                    smoothed, stable_label_id, raw_confidence
+                )
+                event = event_emitter.update(
+                    center_timestamp, stable_label, stable_confidence
+                )
+                if event:
+                    emitted_events.append(event)
+                    if event_path:
+                        write_events(event_path, [event], append=True)
                 _put_latest(
                     result_queue,
                     {
-                        "label": label,
-                        "label_id": label_id,
-                        "confidence": confidence,
+                        "candidate": {
+                            "label": raw_label,
+                            "label_id": raw_label_id,
+                            "confidence": raw_confidence,
+                        },
+                        "stable": {
+                            "label": stable_label,
+                            "label_id": stable_label_id,
+                            "confidence": stable_confidence,
+                            "state": state,
+                        },
+                        "label": stable_label,
+                        "label_id": stable_label_id,
+                        "confidence": stable_confidence,
                         "latency_ms": latency_ms,
                         "timestamp_s": timestamp_s,
                         "state": state,
@@ -127,6 +190,13 @@ def infer_camera(
             stop_event.set()
 
     result = {
+        "candidate": {"label": "warming_up", "label_id": None, "confidence": 0.0},
+        "stable": {
+            "label": "warming_up",
+            "label_id": None,
+            "confidence": 0.0,
+            "state": "warming_up",
+        },
         "label": "warming_up",
         "label_id": None,
         "confidence": 0.0,
@@ -158,10 +228,10 @@ def infer_camera(
                 continue
             elapsed = time.perf_counter() - started
             display_fps = stats["frames"] / max(elapsed, 1e-6)
-            cv2.rectangle(frame_bgr, (10, 10), (900, 105), (0, 0, 0), -1)
+            cv2.rectangle(frame_bgr, (10, 10), (1080, 142), (0, 0, 0), -1)
             cv2.putText(
                 frame_bgr,
-                f"action: {result['label']}  confidence: {result['confidence']:.3f}  state: {result['state']}",
+                f"candidate: {result['candidate']['label']}  confidence: {result['candidate']['confidence']:.3f}",
                 (24, 50),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.75,
@@ -171,8 +241,18 @@ def infer_camera(
             )
             cv2.putText(
                 frame_bgr,
-                f"display FPS: {display_fps:.1f}  inference: {result['latency_ms']:.1f} ms  Q: quit",
+                f"stable: {result['stable']['label']}  confidence: {result['stable']['confidence']:.3f}  state: {result['stable']['state']}",
                 (24, 86),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.65,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+            cv2.putText(
+                frame_bgr,
+                f"display FPS: {display_fps:.1f}  inference: {result['latency_ms']:.1f} ms  Q: quit",
+                (24, 122),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.65,
                 (255, 255, 255),
@@ -195,6 +275,11 @@ def infer_camera(
             pass
         if not headless:
             cv2.destroyAllWindows()
+    final_event = event_emitter.flush(max(0.0, last_stream_timestamp - window_s / 2))
+    if final_event:
+        emitted_events.append(final_event)
+        if event_path:
+            write_events(event_path, [final_event], append=True)
     if errors:
         raise errors[0]
     return {
@@ -202,4 +287,7 @@ def infer_camera(
         "frames": stats["frames"],
         "elapsed_s": time.perf_counter() - started,
         "stream_timestamp_s": last_stream_timestamp,
+        "events_output": str(event_path.resolve()) if event_path else None,
+        "event_count": len(emitted_events),
+        "camera_settings": camera_report,
     }

@@ -19,7 +19,9 @@ class ActionLabel:
 
 
 class LabelMap:
-    def __init__(self, labels: list[ActionLabel]) -> None:
+    def __init__(
+        self, labels: list[ActionLabel], version: int = 1, unknown_key: str = "unknown"
+    ) -> None:
         ids = [label.id for label in labels]
         keys = [label.key for label in labels]
         if len(ids) != len(set(ids)) or len(keys) != len(set(keys)):
@@ -29,6 +31,8 @@ class LabelMap:
         self.labels = sorted(labels, key=lambda item: item.id)
         self.by_key = {label.key: label for label in self.labels}
         self.by_id = {label.id: label for label in self.labels}
+        self.version = int(version)
+        self.unknown_key = str(unknown_key)
 
     @classmethod
     def from_file(cls, path: str | Path) -> LabelMap:
@@ -48,7 +52,11 @@ class LabelMap:
             )
             for item in entries
         ]
-        return cls(labels)
+        return cls(
+            labels,
+            version=int(raw.get("version", 1)),
+            unknown_key=str(raw.get("unknown_key", "unknown")),
+        )
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -63,6 +71,8 @@ class LabelMap:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "version": self.version,
+            "unknown_key": self.unknown_key,
             "labels": [
                 {
                     "id": label.id,

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..checkpoint import load_checkpoint
+from ..checkpoint import load_checkpoint, validate_checkpoint_compatibility
 from ..data.pose import extract_pose_clip
 from ..data.transforms import KINETICS_MC3, KINETICS_MVIT, video_to_tensor
 from ..labels import LabelMap
@@ -22,17 +22,23 @@ class ActionPredictor:
         self.bundle = build_model(config, len(self.labels), load_pretrained=False)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.bundle.model.to(self.device).eval()
-        checkpoint = load_checkpoint(checkpoint_path, self.bundle.model, device=self.device)
-        if checkpoint.get("model_name") != self.bundle.name:
-            raise ValueError(
-                f"检查点模型为 {checkpoint.get('model_name')}，当前配置为 {self.bundle.name}"
-            )
+        checkpoint = load_checkpoint(checkpoint_path, device=self.device)
+        validate_checkpoint_compatibility(checkpoint, self.bundle.name, self.labels.to_dict(), config)
+        self.bundle.model.load_state_dict(checkpoint["model_state"])
         inference = config["inference"]
-        calibration = checkpoint.get("calibration", {})
-        self.temperature = float(calibration.get("temperature", inference.get("temperature", 1.0)))
+        calibration_source = str(inference.get("calibration_source", "checkpoint"))
+        if calibration_source not in {"checkpoint", "config"}:
+            raise ValueError("inference.calibration_source 必须为 checkpoint 或 config")
+        checkpoint_calibration = checkpoint.get("calibration", {})
+        calibration = checkpoint_calibration if calibration_source == "checkpoint" else {}
+        self.calibration_source = calibration_source
+        self.temperature = float(
+            calibration.get("temperature", inference.get("temperature", 1.0))
+        )
         self.threshold = float(calibration.get("threshold", inference["threshold"]))
         self.amp = bool(config["train"].get("amp", True)) and self.device.type == "cuda"
         self.augmentation = config.get("augmentation", {})
+        self.input_config = config.get("input", {})
 
     def prepare(self, frames_rgb: list[np.ndarray]):
         torch = self.torch
@@ -46,6 +52,7 @@ class ActionPredictor:
             image_size=self.bundle.image_size,
             normalization=normalization,
             training=False,
+            input_config=self.input_config,
         )
         return tensor.unsqueeze(0)
 

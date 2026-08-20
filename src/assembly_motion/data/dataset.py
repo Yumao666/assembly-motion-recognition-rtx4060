@@ -31,6 +31,7 @@ class VideoClipDataset(_torch_dataset_base()):
         augmentation: dict | None = None,
         temporal_jitter_s: float = 0.0,
         backend: str = "auto",
+        input_config: dict | None = None,
     ) -> None:
         self.rows = [row for row in read_csv(clips_csv) if row["split"] == split]
         if not self.rows:
@@ -43,6 +44,7 @@ class VideoClipDataset(_torch_dataset_base()):
         self.augmentation = augmentation or {}
         self.temporal_jitter_s = temporal_jitter_s
         self.backend = backend
+        self.input_config = input_config or {}
         self.video_durations = {
             path: probe_video(path).duration_s for path in {row["path"] for row in self.rows}
         }
@@ -52,6 +54,16 @@ class VideoClipDataset(_torch_dataset_base()):
 
     def _sample_interval(self, row: dict[str, str]) -> tuple[float, float]:
         segment_start, segment_end = float(row["start_s"]), float(row["end_s"])
+        # Auto/explicit background rows are already full safe windows. Applying the
+        # action speed and center jitter here can extend them through the guard area
+        # and leak action frames into the background class.
+        if row["label"] == "background":
+            return centered_window(
+                segment_start,
+                segment_end,
+                self.video_durations[row["path"]],
+                self.window_s,
+            )
         shift = 0.0
         if self.split == "train" and self.temporal_jitter_s > 0:
             shift = random.uniform(-self.temporal_jitter_s, self.temporal_jitter_s)
@@ -81,6 +93,7 @@ class VideoClipDataset(_torch_dataset_base()):
             normalization=normalization,
             training=self.split == "train",
             augmentation=self.augmentation,
+            input_config=self.input_config,
         )
         return tensor, int(row["label_id"]), row["clip_id"]
 

@@ -1,6 +1,103 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
+
+
+def background_gap_candidates(
+    duration_s: float,
+    action_intervals: list[tuple[float, float]],
+    window_s: float = 2.0,
+    guard_s: float = 0.25,
+    stride_s: float = 1.0,
+) -> tuple[list[dict], list[dict]]:
+    """Return candidate windows and every safe gap outside guarded actions."""
+    values = (duration_s, window_s, guard_s, stride_s)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("时长、窗口、保护区和步长必须是有限数值")
+    if duration_s <= 0 or window_s <= 0 or guard_s < 0 or stride_s <= 0:
+        raise ValueError("时长、窗口和步长必须大于0，背景保护区不能小于0")
+    guarded: list[tuple[float, float]] = []
+    for start_s, end_s in sorted(action_intervals):
+        if start_s < 0 or end_s <= start_s:
+            raise ValueError("动作区间无效")
+        start_s, end_s = max(0.0, start_s - guard_s), min(duration_s, end_s + guard_s)
+        if guarded and start_s <= guarded[-1][1] + 1e-9:
+            guarded[-1] = (guarded[-1][0], max(guarded[-1][1], end_s))
+        else:
+            guarded.append((start_s, end_s))
+
+    free: list[tuple[float, float]] = []
+    cursor = 0.0
+    for start_s, end_s in guarded:
+        if start_s > cursor:
+            free.append((cursor, start_s))
+        cursor = max(cursor, end_s)
+    if cursor < duration_s:
+        free.append((cursor, duration_s))
+
+    result: list[dict] = []
+    gap_rows: list[dict] = []
+    for gap_index, (start_s, end_s) in enumerate(free):
+        if start_s <= 1e-9 and end_s >= duration_s - 1e-9:
+            gap_type = "all_video"
+        elif start_s <= 1e-9:
+            gap_type = "video_start"
+        elif end_s >= duration_s - 1e-9:
+            gap_type = "video_end"
+        else:
+            gap_type = "inter_action"
+        gap_id = f"gap_{gap_index:04d}"
+        last_start = end_s - window_s
+        gap_rows.append(
+            {
+                "gap_id": gap_id,
+                "gap_type": gap_type,
+                "start_s": start_s,
+                "end_s": end_s,
+                "duration_s": end_s - start_s,
+                "eligible": last_start >= start_s - 1e-9,
+            }
+        )
+        if last_start < start_s - 1e-9:
+            continue
+        gap_starts: list[float] = []
+        value = start_s
+        while value <= last_start + 1e-9:
+            gap_starts.append(value)
+            value += stride_s
+        if gap_starts and last_start - gap_starts[-1] > 1e-6:
+            gap_starts.append(last_start)
+        for candidate_start in gap_starts:
+            result.append(
+                {
+                    "gap_id": gap_id,
+                    "gap_type": gap_type,
+                    "start_s": candidate_start,
+                    "end_s": candidate_start + window_s,
+                }
+            )
+    return result, gap_rows
+
+
+def background_window_candidates(
+    duration_s: float,
+    action_intervals: list[tuple[float, float]],
+    window_s: float = 2.0,
+    guard_s: float = 0.25,
+    stride_s: float = 1.0,
+) -> list[tuple[float, float]]:
+    """Return deterministic full windows outside guarded action intervals."""
+    candidates, _ = background_gap_candidates(
+        duration_s,
+        action_intervals,
+        window_s=window_s,
+        guard_s=guard_s,
+        stride_s=stride_s,
+    )
+    result = [(float(item["start_s"]), float(item["end_s"])) for item in candidates]
+    return result
 
 
 def uniform_timestamps(start_s: float, end_s: float, num_frames: int) -> np.ndarray:

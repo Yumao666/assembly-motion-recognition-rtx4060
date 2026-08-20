@@ -13,6 +13,11 @@ class WindowPrediction:
     confidence: float
     probabilities: list[float]
     latency_ms: float | None = None
+    candidate_label: str | None = None
+    candidate_label_id: int | None = None
+    candidate_confidence: float | None = None
+    stable_state: str | None = None
+    available_at_s: float | None = None
 
 
 class ProbabilityEMA:
@@ -65,12 +70,12 @@ class OnlineTemporalState:
             self.candidate_label = label
             self.candidate_label_id = label_id
             self.candidate_since = timestamp_s
-            return self.active_label, self.active_label_id, "candidate"
+            return self.active_label, self.active_label_id, "candidate_transition"
         if timestamp_s - self.candidate_since + 1e-9 >= self.min_segment_s:
             self.active_label = self.candidate_label
             self.active_label_id = self.candidate_label_id
             return self.active_label, self.active_label_id, "stable"
-        return self.active_label, self.active_label_id, "candidate"
+        return self.active_label, self.active_label_id, "candidate_transition"
 
 
 def classify_probabilities(probabilities, label_keys: list[str], threshold: float) -> tuple[str, int | None, float]:
@@ -80,6 +85,16 @@ def classify_probabilities(probabilities, label_keys: list[str], threshold: floa
     if confidence < threshold:
         return "unknown", None, confidence
     return label_keys[label_id], label_id, confidence
+
+
+def confidence_for_output(probabilities, label_id: int | None, fallback: float) -> float:
+    """Return confidence for the displayed stable label, not a pending raw class."""
+    if label_id is None:
+        return float(fallback)
+    probabilities = np.asarray(probabilities)
+    if not 0 <= label_id < len(probabilities):
+        raise ValueError(f"输出标签ID越界：{label_id}")
+    return float(probabilities[label_id])
 
 
 def windows_to_segments(

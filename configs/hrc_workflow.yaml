@@ -1,0 +1,21 @@
+version: 2
+# 正式联调指标达标并接入外部安全控制器前保持false；robot-sim会仅在模拟进程内启用。
+robot_requests_enabled: false
+steps:
+  - type: human_action
+    action: pick_part
+  - type: human_action
+    action: align_and_join_part
+  - type: robot_task
+    task: tighten_fasteners
+    minimum_trigger_confidence: 0.85
+  - type: human_action
+    action: route_flexible_part
+  - type: human_action
+    action: place_part
+  - type: human_action
+    action: confirm_ready
+  - type: robot_task
+    task: transfer_workpiece
+    minimum_trigger_confidence: 0.85
+    cycle_end: true

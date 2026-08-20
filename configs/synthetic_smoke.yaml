@@ -8,6 +8,8 @@ data:
   splits_csv: ../data/metadata_synthetic/splits.csv
   clips_csv: ../data/processed/synthetic_clips.csv
   num_workers: 0
+background_sampling:
+  target_per_class_ratio: 1.0
 model:
   pretrained: false
   num_frames: 4

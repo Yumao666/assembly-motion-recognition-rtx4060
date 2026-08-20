@@ -1,5 +1,7 @@
 video_id,start_s,end_s,label,hand,object,tool,quality
 S001_A_001,0.000000,1.200000,background,none,none,none,ok
 S001_A_001,1.200000,2.600000,pick_part,right,part_A,none,ok
-S001_A_001,2.600000,4.100000,align_part,both,part_A,none,boundary_uncertain
-S001_A_001,4.100000,5.300000,insert_part,both,part_A,none,ok
+S001_A_001,2.600000,5.300000,align_and_join_part,both,part_A,none,ok
+S001_A_001,5.800000,7.500000,route_flexible_part,both,cable_A,none,ok
+S001_A_001,7.500000,8.500000,place_part,both,assembly_A,none,ok
+S001_A_001,9.000000,10.000000,confirm_ready,right,assembly_A,none,ok

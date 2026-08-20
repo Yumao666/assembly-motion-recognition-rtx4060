@@ -58,15 +58,24 @@ def apply_overrides(config: dict[str, Any], overrides: list[str] | None) -> dict
     return result
 
 
-def load_config(path: str | Path, overrides: list[str] | None = None) -> dict[str, Any]:
+def load_config(
+    path: str | Path,
+    overrides: list[str] | None = None,
+    _seen: frozenset[Path] | None = None,
+) -> dict[str, Any]:
     path = Path(path).resolve()
+    seen = _seen or frozenset()
+    if path in seen:
+        chain = " -> ".join(str(item) for item in [*seen, path])
+        raise ValueError(f"配置base存在循环引用：{chain}")
+    seen = seen | {path}
     config = load_yaml(path)
     base_name = config.pop("base", None)
     if base_name:
         base_path = Path(base_name)
         if not base_path.is_absolute():
             base_path = path.parent / base_path
-        base_config = load_config(base_path)
+        base_config = load_config(base_path, _seen=seen)
         base_config.pop("_config_path", None)
         config = deep_merge(base_config, config)
     config["_config_path"] = str(path)
@@ -91,6 +100,7 @@ def resolve_project_paths(config: dict[str, Any]) -> dict[str, Any]:
         "segments_csv",
         "splits_csv",
         "clips_csv",
+        "background_candidates_csv",
         "labels",
         "pose_cache_dir",
     )

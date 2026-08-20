@@ -1,6 +1,9 @@
 import csv
 from pathlib import Path
 
+import pytest
+
+from assembly_motion.data.io import find_program, probe_video
 from assembly_motion.data.validate import validate_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,3 +36,33 @@ def test_subject_leakage_is_rejected(tmp_path):
     report = validate_dataset(videos, segments, splits, ROOT / "configs" / "labels.yaml", tmp_path, probe_videos=False)
     assert not report.ok
     assert any("主体泄漏" in error for error in report.errors)
+
+
+def test_corrupt_video_probe_raises_a_clean_value_error(tmp_path: Path):
+    path = tmp_path / "corrupt.mp4"
+    path.write_bytes(b"not a video")
+    with pytest.raises(ValueError, match="视频"):
+        probe_video(path)
+
+
+def test_ffmpeg_can_be_found_in_winget_package_without_refreshed_path(
+    tmp_path: Path, monkeypatch
+):
+    package = (
+        tmp_path
+        / "Microsoft"
+        / "WinGet"
+        / "Packages"
+        / "Gyan.FFmpeg.Shared_test"
+        / "bin"
+    )
+    package.mkdir(parents=True)
+    executable = package / "ffmpeg.exe"
+    executable.write_bytes(b"")
+    monkeypatch.setattr("assembly_motion.data.io.shutil.which", lambda _name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    find_program.cache_clear()
+    try:
+        assert find_program("ffmpeg") == str(executable)
+    finally:
+        find_program.cache_clear()

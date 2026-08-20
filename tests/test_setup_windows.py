@@ -12,6 +12,12 @@ def test_setup_windows_is_ascii_for_powershell_51_compatibility():
     assert "Assert-LastExitCode" in text
     assert "Python.Python.3.11" in text
     assert "Existing .venv uses Python" in text
-    assert "existing .venv cannot run without it" in text
+    assert "$SelectedPython = $VenvPython" in text
+    assert "Environment is incomplete" in text
     assert "$FfmpegTargetVersion = \"7.1.1\"" in text
     assert "--version $FfmpegTargetVersion" in text
+    assert "import fastapi,multipart,uvicorn,websockets" in text
+    assert '"setuptools>=69,<82"' in text
+    assert 'Write-Host "  assembly-motion web"' in text
+    assert "Find-FFmpegBin" in text
+    assert "import torchcodec" in text

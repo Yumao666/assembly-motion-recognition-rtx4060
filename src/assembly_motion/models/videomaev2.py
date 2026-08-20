@@ -51,7 +51,7 @@ def build_videomaev2_small(
         checkpoint_path = Path(checkpoint_path)
         if not checkpoint_path.exists():
             raise FileNotFoundError(checkpoint_path)
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         state = checkpoint.get("model", checkpoint.get("module", checkpoint))
         cleaned = {}
         for key, value in state.items():

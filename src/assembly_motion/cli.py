@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import __version__
 from .config import load_config
 
 
@@ -24,7 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="assembly-motion",
         description="单人固定工位的人体装配动作识别工程",
     )
-    parser.add_argument("--version", action="version", version="assembly-motion 0.1.0")
+    parser.add_argument("--version", action="version", version=f"assembly-motion {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
     collect = commands.add_parser("collect", help="USB 摄像头采集并登记会话元数据")

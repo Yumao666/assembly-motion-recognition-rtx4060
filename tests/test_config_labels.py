@@ -1,3 +1,4 @@
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,13 @@ from assembly_motion.config import apply_overrides, deep_merge, load_config
 from assembly_motion.labels import LabelMap
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_cli_version_matches_installed_package_metadata(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        build_parser().parse_args(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"assembly-motion {version('assembly-motion')}"
 
 
 def test_label_map_is_contiguous_and_has_six_hrc_actions():

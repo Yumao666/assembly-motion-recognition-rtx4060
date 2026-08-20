@@ -46,21 +46,23 @@
 .\.venv\Scripts\Activate.ps1
 assembly-motion --help
 
-assembly-motion annotate --config configs\mvit_v2_s.yaml --video VIDEO.mp4 --video-id VIDEO_ID
+assembly-motion annotate --config configs\station_mvit.local.yaml --video VIDEO.mp4 --video-id VIDEO_ID
 assembly-motion web
-assembly-motion calibrate-workzone --config configs\mvit_v2_s_workzone.yaml --video VIDEO.mp4 --time 12.5 --output configs\station.local.yaml
+assembly-motion calibrate-workzone --config configs\formal_mvit_v2_s_workzone.yaml --video VIDEO.mp4 --time 12.5 --output configs\station_mvit.local.yaml
 
-assembly-motion validate-data --config configs\mvit_v2_s.yaml --verify-hashes
-assembly-motion preprocess --config configs\mvit_v2_s.yaml
-assembly-motion train --config configs\mvit_v2_s.yaml --run-name baseline_v1
-assembly-motion evaluate --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --split test
-assembly-motion infer-video --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --input VIDEO.mp4 --output runs\inference
-assembly-motion infer-camera --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --camera 0
+assembly-motion validate-data --config configs\station_mvit.local.yaml --verify-hashes
+assembly-motion preprocess --config configs\station_mvit.local.yaml
+assembly-motion train --config configs\station_mvit.local.yaml --run-name baseline_v1
+assembly-motion evaluate --config configs\station_mvit.local.yaml --checkpoint runs\formal_mvit\baseline_v1\best.pt --split test
+assembly-motion infer-video --config configs\station_mvit.local.yaml --checkpoint runs\formal_mvit\baseline_v1\best.pt --input VIDEO.mp4 --output runs\inference
+assembly-motion infer-camera --config configs\station_mvit.local.yaml --checkpoint runs\formal_mvit\baseline_v1\best.pt --camera 0
 assembly-motion robot-sim --events runs\inference\VIDEO_events.jsonl --workflow configs\hrc_workflow.yaml
 assembly-motion hrc-coordinator --actions runs\inference\VIDEO_events.jsonl --robot-status runs\robot_status.jsonl --workflow configs\hrc_workflow.yaml --output runs\hrc_output.jsonl --state runs\hrc_state.json
-assembly-motion benchmark --config configs\mvit_v2_s.yaml --set model.pretrained=false --set train.batch_size=1
-assembly-motion package-weights --checkpoint runs\baseline_v1\best.pt --metrics runs\baseline_v1\test\test_metrics.json --version v1.0.0 --output dist_weights\baseline_v1
+assembly-motion benchmark --config configs\station_mvit.local.yaml --set model.pretrained=false --set train.batch_size=1
+assembly-motion package-weights --checkpoint runs\formal_mvit\baseline_v1\best.pt --metrics runs\formal_mvit\baseline_v1\test\test_metrics.json --version v1.0.0 --output dist_weights\baseline_v1
 ```
+
+`station_mvit.local.yaml`必须先由`calibrate-workzone`基于正式MViT配置生成。MC3使用单独继承正式MC3配置、但具有相同ROI的`station_mc3.local.yaml`。仓库工作区配置中的ROI只是示例值，不得直接当作正式校准结果。
 
 验证修改：
 
@@ -119,6 +121,7 @@ assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
 - Windows UVC入口统一使用`data.camera_device.open_camera`，后端和FOURCC回退不得在collect/workzone/infer中各复制一套。
 - 公开权重使用Safetensors模型包、配置、标签、模型卡和SHA256；不得直接上传含优化器和本地路径的训练检查点。
 - 网页摄像头入口仍是实验性窗口预览，不是当前实时验收主链路；在完整复用公共状态机、事件协议和有界队列前，不得用于机器人联调结论。
+- 网页MC3/MViT入口是全画面快速基线；网页未提供ROI校准或导入前，正式固定工位ROI训练必须使用命令行本地配置。每个网页项目的`background_candidates.csv`必须与其`clips.csv`一起保存在项目专属目录，禁止回落到全局`data/processed/`。
 
 ## 修改规则
 
@@ -128,6 +131,7 @@ assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
 - 新增模型必须在注册表中声明输入模态、帧数、尺寸和分类头参数组，并补模型输出维度测试。
 - 新增依赖时更新 `pyproject.toml` 和 Windows 安装说明；研究依赖应保持可选。
 - 修改完成后至少运行 Ruff 和相关 pytest；数据、训练或推理主链路变更时必须运行集成测试。
+- 修改CLI参数或调度时必须增加调用`assembly_motion.cli.main()`的契约测试；只直接调用底层Python函数的集成测试不能代替真实命令入口测试。
 - 通用测试规则必须同步更新`README.md`和本文件并提交。`TEST_STEPS.local.md`包含本机路径和试拍信息，按设计被Git忽略；修改本地步骤时，必须把可复用的规则同步到README/AGENTS后提交，禁止用`git add -f`提交该本地文件。
 - 提交前显式检查暂存范围，排除`data/`真实内容、`runs/`、权重、`.venv`、设备信息和临时补丁。不得使用`git add -A`、`git add .`或`git add --all`。
 - 不提交真实数据、下载的预训练权重、上游 VideoMAE V2 仓库、测试运行产物或设备身份信息。

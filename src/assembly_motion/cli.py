@@ -73,7 +73,6 @@ def build_parser() -> argparse.ArgumentParser:
     workzone.add_argument("--fps", type=float, default=None)
 
     web = commands.add_parser("web", help="启动本地训练、标注、测试和实时识别工作台")
-    _config_parser(web)
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8000)
     web.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
@@ -136,13 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
     infer_camera_parser.add_argument("--fps", type=float, default=None)
 
     robot_sim = commands.add_parser("robot-sim", help="消费动作事件并输出模拟机器人任务")
-    _config_parser(robot_sim)
     robot_sim.add_argument("--events", required=True, help="动作完成事件JSONL")
     robot_sim.add_argument("--workflow", default="configs/hrc_workflow.yaml")
     robot_sim.add_argument("--output", default=None, help="模拟机器人任务JSONL；默认打印终端")
 
     coordinator = commands.add_parser("hrc-coordinator", help="确认门控的人机协作状态机")
-    _config_parser(coordinator)
     coordinator.add_argument("--actions", required=True, help="动作完成事件JSONL")
     coordinator.add_argument("--robot-status", default=None, help="机器人完成/失败状态JSONL")
     coordinator.add_argument("--workflow", default="configs/hrc_workflow.yaml")
@@ -157,14 +154,12 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--output", required=True)
 
     package = commands.add_parser("package-weights", help="生成可公开发布的安全权重包")
-    _config_parser(package)
     package.add_argument("--checkpoint", required=True)
     package.add_argument("--output", required=True)
     package.add_argument("--version", required=True)
     package.add_argument("--metrics", default=None)
 
     download = commands.add_parser("download-weights", help="下载并校验公开权重包")
-    _config_parser(download)
     download.add_argument("--repo-id", required=True)
     download.add_argument("--revision", required=True)
     download.add_argument("--output", required=True)
@@ -179,8 +174,17 @@ def _load(args) -> dict:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        config = _load(args)
-        labels_path = config["data"]["labels"]
+        config = None
+        labels_path = None
+        if args.command not in {
+            "web",
+            "robot-sim",
+            "hrc-coordinator",
+            "package-weights",
+            "download-weights",
+        }:
+            config = _load(args)
+            labels_path = config["data"]["labels"]
         if args.command == "collect":
             from .data.collect import collect_camera
 
@@ -383,11 +387,6 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 save_windows=args.save_windows,
                 events_output=args.events_output,
-                camera_backend=args.backend,
-                camera_fourcc=args.fourcc,
-                camera_width=args.width or int(config["data"].get("target_width", 1920)),
-                camera_height=args.height or int(config["data"].get("target_height", 1080)),
-                camera_fps=args.fps or float(config["data"].get("target_fps", 30)),
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
@@ -404,6 +403,11 @@ def main(argv: list[str] | None = None) -> int:
                 headless=args.headless,
                 max_seconds=args.max_seconds,
                 events_output=args.events_output,
+                camera_backend=args.backend,
+                camera_fourcc=args.fourcc,
+                camera_width=args.width or int(config["data"].get("target_width", 1920)),
+                camera_height=args.height or int(config["data"].get("target_height", 1080)),
+                camera_fps=args.fps or float(config["data"].get("target_fps", 30)),
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0

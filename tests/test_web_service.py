@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from assembly_motion.config import load_config
 from assembly_motion.web import service
 
 
@@ -17,6 +18,8 @@ def test_model_profiles_cover_registry_models():
     assert set(service.MODEL_PROFILES) == {
         "pose_tcn", "mc3_18", "mvit_v2_s", "videomaev2_small"
     }
+    assert service.MODEL_PROFILES["mc3_18"]["crop_mode"] == "full"
+    assert service.MODEL_PROFILES["mvit_v2_s"]["crop_mode"] == "full"
 
 
 def test_create_project_initializes_csv_files(tmp_path: Path, monkeypatch):
@@ -27,6 +30,25 @@ def test_create_project_initializes_csv_files(tmp_path: Path, monkeypatch):
     assert paths["videos_csv"].read_text(encoding="utf-8-sig").startswith("video_id,path")
     assert paths["segments_csv"].read_text(encoding="utf-8-sig").startswith("video_id,start_s")
     assert paths["splits_csv"].read_text(encoding="utf-8-sig").startswith("subject_id,split")
+
+
+def test_web_generated_config_keeps_background_candidates_inside_project(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(service, "WEB_DATA", tmp_path / "web")
+    monkeypatch.setattr(service, "WEB_RUNS", tmp_path / "runs")
+    service.create_project("trial")
+
+    config_path = service.make_config("trial", "mc3_18", {}, "job01")
+    config = load_config(config_path)
+    paths = service.project_paths("trial")
+
+    assert Path(config["data"]["background_candidates_csv"]) == paths[
+        "background_candidates_csv"
+    ].resolve()
+    assert paths["root"].resolve() in Path(
+        config["data"]["background_candidates_csv"]
+    ).parents
 
 
 def test_cli_and_web_training_entries_are_both_registered():

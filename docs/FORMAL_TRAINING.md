@@ -22,19 +22,24 @@ python scripts\probe_cameras.py --max-index 5 --backend auto --fourcc MJPG `
 assembly-motion calibrate-workzone `
   --config configs\formal_mc3_18_workzone.yaml --camera 0 `
   --backend auto --fourcc MJPG --width 1920 --height 1080 --fps 30 `
-  --output configs\station_formal.local.yaml
+  --output configs\station_mc3.local.yaml
+
+assembly-motion calibrate-workzone `
+  --config configs\formal_mvit_v2_s_workzone.yaml --camera 0 `
+  --backend auto --fourcc MJPG --width 1920 --height 1080 --fps 30 `
+  --output configs\station_mvit.local.yaml
 ```
 
-相机位置、分辨率、变焦或裁切变化后必须重新校准。不同摄像头不得直接共用手机试拍ROI。
+两次校准必须使用同一固定相机、同一取景和相同矩形范围；完成后比较两个本地配置的`input.workzone_roi`，确保一致。之所以保留两个文件，是因为它们分别继承MC3和MViT模型配置。相机位置、分辨率、变焦或裁切变化后必须重新校准。不同摄像头不得直接共用手机试拍ROI。仓库内工作区配置自带的ROI只是示例值，不能代替上述校准。
 
 ## 3. 采集与标注
 
 ```powershell
-assembly-motion collect --config configs\station_formal.local.yaml `
+assembly-motion collect --config configs\station_mc3.local.yaml `
   --camera 0 --backend auto --fourcc MJPG `
   --subject-id S001 --session-id S001_A --take-id take01 --view front45
 
-assembly-motion annotate --config configs\station_formal.local.yaml `
+assembly-motion annotate --config configs\station_mc3.local.yaml `
   --video data\raw\S001_A\VIDEO.mp4 --video-id VIDEO
 ```
 
@@ -43,10 +48,10 @@ assembly-motion annotate --config configs\station_formal.local.yaml `
 ## 4. 校验与预处理
 
 ```powershell
-assembly-motion validate-data --config configs\station_formal.local.yaml `
+assembly-motion validate-data --config configs\station_mc3.local.yaml `
   --verify-hashes --report runs\formal_validation.json
 
-assembly-motion preprocess --config configs\station_formal.local.yaml
+assembly-motion preprocess --config configs\station_mc3.local.yaml
 ```
 
 `clips.csv`是最终训练索引，不是全部空隙列表。`background_candidates.csv`保存每个安全候选、视频、空隙类型、是否选中和未选原因。正式默认背景目标为单个动作类别中位数的2倍，并在视频和空隙间分层选择。
@@ -56,18 +61,23 @@ assembly-motion preprocess --config configs\station_formal.local.yaml
 先用MC3比较全画面和ROI，并只在验证集比较背景比例1、2、3：
 
 ```powershell
-assembly-motion train --config configs\formal_mc3_18_workzone.yaml `
-  --run-name mc3_roi_seed42
+assembly-motion train --config configs\station_mc3.local.yaml `
+  --run-name formal_mc3_roi_seed42
 
-assembly-motion train --config configs\formal_mc3_18_workzone.yaml `
-  --set background_sampling.target_per_class_ratio=1.0 --run-name mc3_bg1_seed42
+assembly-motion train --config configs\station_mc3.local.yaml `
+  --set input.crop_mode=full --set input.workzone_roi=[0.0,0.0,1.0,1.0] `
+  --run-name formal_mc3_full_seed42
+
+assembly-motion train --config configs\station_mc3.local.yaml `
+  --set background_sampling.target_per_class_ratio=1.0 `
+  --run-name formal_mc3_bg1_seed42
 ```
 
 确认ROI、背景和连续后处理后训练MViT：
 
 ```powershell
-assembly-motion train --config configs\formal_mvit_v2_s_workzone.yaml `
-  --run-name mvit_roi_seed42
+assembly-motion train --config configs\station_mvit.local.yaml `
+  --run-name formal_mvit_seed42
 ```
 
 MC3使用batch 8；MViT使用batch 2、梯度累积4。两者均为50轮、冻结主干5轮、AdamW、主干LR `1e-4`、分类头LR `1e-3`、权重衰减`0.05`、warmup 5轮、标签平滑`0.1`、早停10轮。
@@ -77,12 +87,13 @@ MC3使用batch 8；MViT使用batch 2、梯度累积4。两者均为50轮、冻�
 ## 6. 评估与发布门槛
 
 ```powershell
-assembly-motion evaluate --config configs\formal_mvit_v2_s_workzone.yaml `
-  --checkpoint runs\formal_mvit\mvit_roi_seed42\best.pt --split test `
-  --output runs\formal_mvit\mvit_roi_seed42\test
+assembly-motion evaluate --config configs\station_mvit.local.yaml `
+  --checkpoint runs\formal_mvit\formal_mvit_seed42\best.pt --split test `
+  --output runs\formal_mvit\formal_mvit_seed42\test
 
-assembly-motion benchmark --config configs\formal_mvit_v2_s_workzone.yaml `
-  --set model.pretrained=false --set train.batch_size=1
+assembly-motion benchmark --config configs\station_mvit.local.yaml `
+  --set model.pretrained=false --set train.batch_size=1 `
+  --output runs\formal_mvit\formal_mvit_seed42\benchmark.json
 ```
 
 固定配置后用3个随机种子报告均值和标准差。建议机器人联调门槛：连续片段F1@0.5≥0.75、背景召回≥0.90、机器人触发事件Precision≥0.95，并报告P95完成延迟和每小时误触发数。未达到时机器人请求保持禁用。

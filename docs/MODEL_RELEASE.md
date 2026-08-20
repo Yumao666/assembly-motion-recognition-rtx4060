@@ -6,8 +6,8 @@
 
 ```powershell
 assembly-motion package-weights `
-  --checkpoint runs\formal_mvit\mvit_roi_seed42\best.pt `
-  --metrics runs\formal_mvit\mvit_roi_seed42\test\test_metrics.json `
+  --checkpoint runs\formal_mvit\formal_mvit_seed42\best.pt `
+  --metrics runs\formal_mvit\formal_mvit_seed42\test\test_metrics.json `
   --version v1.0.0 --output dist_weights\mvit_v2_s_workzone_v1.0.0
 ```
 

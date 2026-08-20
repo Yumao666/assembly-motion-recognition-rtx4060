@@ -29,21 +29,23 @@ SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 MODEL_PROFILES = {
     "mc3_18": {
-        "title": "MC3-18",
-        "tier": "轻量",
-        "summary": "快速试验、低性能GPU和ONNX部署",
+        "title": "MC3-18（全画面基线）",
+        "tier": "轻量/实验",
+        "summary": "快速试验和ONNX部署；正式固定工位ROI训练请使用命令行校准配置",
         "frames": 16,
         "size": 112,
         "batch": 8,
+        "crop_mode": "full",
         "config": "configs/mc3_18.yaml",
     },
     "mvit_v2_s": {
-        "title": "MViT V2 Small",
-        "tier": "推荐",
-        "summary": "RTX 4060默认选择，兼顾准确率与速度",
+        "title": "MViT V2 Small（全画面基线）",
+        "tier": "推荐/实验",
+        "summary": "RTX 4060全画面实验；正式固定工位ROI训练请使用命令行校准配置",
         "frames": 16,
         "size": 224,
         "batch": 2,
+        "crop_mode": "full",
         "config": "configs/mvit_v2_s.yaml",
     },
     "pose_tcn": {
@@ -85,6 +87,7 @@ def project_paths(project_id: str) -> dict[str, Path]:
         "segments_csv": root / "metadata" / "segments.csv",
         "splits_csv": root / "metadata" / "splits.csv",
         "clips_csv": root / "processed" / "clips.csv",
+        "background_candidates_csv": root / "processed" / "background_candidates.csv",
         "processed": root / "processed" / "videos",
         "configs": root / "configs",
     }
@@ -199,6 +202,7 @@ def make_config(project_id: str, model_name: str, options: dict, job_id: str) ->
             "segments_csv": str(paths["segments_csv"].resolve()),
             "splits_csv": str(paths["splits_csv"].resolve()),
             "clips_csv": str(paths["clips_csv"].resolve()),
+            "background_candidates_csv": str(paths["background_candidates_csv"].resolve()),
             "pose_cache_dir": str((paths["root"] / "processed" / "poses").resolve()),
             "num_workers": int(options.get("num_workers", 0)),
         }

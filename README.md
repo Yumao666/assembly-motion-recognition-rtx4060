@@ -33,7 +33,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 assembly-motion web
 ```
 
-浏览器将打开 `http://127.0.0.1:8000`。工作台支持训练视频上传和主体隔离划分、嵌入式时间轴标注、模型选择、后台训练日志、测试视频精度验证，以及调用浏览器摄像头在本地CPU/GPU实时识别动作。
+浏览器将打开 `http://127.0.0.1:8000`。工作台支持训练视频上传和主体隔离划分、嵌入式时间轴标注、模型选择、后台训练日志、测试视频精度验证，以及调用浏览器摄像头在本地CPU/GPU实时识别动作。网页中的MC3/MViT入口明确属于全画面快速基线；当前网页尚未提供固定工位ROI校准和导入，因此正式ROI训练必须使用后文的命令行本地配置。
 
 如果不希望自动打开浏览器：
 
@@ -146,7 +146,7 @@ assembly-motion collect --subject-id S001 --session-id S001_A --camera 0 --view 
 不需要手写 `segments.csv`。启动本地可视化标注工具：
 
 ```powershell
-assembly-motion annotate --config configs\mvit_v2_s.yaml `
+assembly-motion annotate --config configs\base.yaml `
   --video D:\videos\S001_A_take01.mp4 --video-id S001_A_take01
 ```
 
@@ -171,7 +171,7 @@ MViT最终只接收`224×224`画面。如果直接把整幅1080p画面缩小，�
 对手机试拍视频执行：
 
 ```powershell
-assembly-motion calibrate-workzone --config configs\phone_trial.local.yaml `
+assembly-motion calibrate-workzone --config configs\mc3_18_workzone.yaml `
   --video data\raw\phone_trial\phone_S001_train.mp4 `
   --output configs\phone_trial_calibrated.local.yaml
 ```
@@ -188,7 +188,7 @@ assembly-motion calibrate-workzone --config configs\phone_trial.local.yaml `
 如果已从播放器或标注网站确定合适时刻，可跳过代表帧选择器，直接读取例如12.5秒附近的画面：
 
 ```powershell
-assembly-motion calibrate-workzone --config configs\phone_trial.local.yaml `
+assembly-motion calibrate-workzone --config configs\mc3_18_workzone.yaml `
   --video data\raw\phone_trial\phone_S001_train.mp4 --time 12.5 `
   --output configs\phone_trial_calibrated.local.yaml
 ```
@@ -197,7 +197,7 @@ assembly-motion calibrate-workzone --config configs\phone_trial.local.yaml `
 
 ```powershell
 assembly-motion calibrate-workzone --config configs\mvit_v2_s_workzone.yaml `
-  --camera 0 --output configs\camera_0_calibrated.local.yaml
+  --camera 0 --output configs\my_station.local.yaml
 ```
 
 输出文件继承`--config`中的模型和数据设置，只覆盖`input.crop_mode: workzone`和归一化的`input.workzone_roi: [x, y, width, height]`。校准完成后，后续`preprocess/train/evaluate/infer-video/infer-camera`必须统一使用输出配置；检查点会记录该ROI并拒绝不一致的推理配置。
@@ -209,8 +209,8 @@ assembly-motion calibrate-workzone --config configs\mvit_v2_s_workzone.yaml `
 ## 4. 校验与预处理
 
 ```powershell
-assembly-motion validate-data --config configs\mvit_v2_s.yaml --verify-hashes
-assembly-motion preprocess --config configs\mvit_v2_s.yaml
+assembly-motion validate-data --config configs\my_station.local.yaml --verify-hashes
+assembly-motion preprocess --config configs\my_station.local.yaml
 ```
 
 校验器检查损坏视频、重复文件、非法标签、标注越界、片段重叠、主体泄漏、逐split类别缺失和可用背景窗口。预处理使用FFmpeg生成1080p恒定30 fps派生视频和`clips.csv`，不会覆盖原视频。`sample_source`说明样本来自人工动作、显式背景或自动背景。
@@ -228,9 +228,9 @@ assembly-motion preprocess --config configs\pose_tcn.yaml --no-transcode --pose
 项目同时保留两种训练入口，它们共用`assembly_motion.training.train_project`训练实现、模型注册表、配置格式和检查点格式：
 
 - 命令行入口`assembly-motion train`适合脚本化实验、断点恢复、批量对照和精确配置覆盖。
-- 网页入口`assembly-motion web`适合上传、标注、选择模型并查看后台训练任务与日志。
+- 网页入口`assembly-motion web`适合上传、标注、选择全画面基线模型并查看后台训练任务与日志。
 
-网页训练不会替换或禁用命令行训练。网页后端内部仍按顺序调用命令行的`validate-data`、`preprocess`和`train`，因此网页生成的`best.pt`可供命令行评估/推理，命令行与网页使用相同模型时产物格式兼容。
+网页训练不会替换或禁用命令行训练。网页后端内部仍按顺序调用命令行的`validate-data`、`preprocess`和`train`，因此网页生成的`best.pt`可供命令行评估/推理，命令行与网页使用相同模型和输入规范时产物格式兼容。网页项目的`clips.csv`和`background_candidates.csv`均保存在各自`data/web/<project_id>/processed/`目录，不与其他网页项目或命令行数据集共用。
 
 ```powershell
 assembly-motion train --config configs\my_station.local.yaml --run-name baseline_v1
@@ -247,14 +247,14 @@ assembly-motion evaluate --config configs\my_station.local.yaml `
 断点恢复：
 
 ```powershell
-assembly-motion train --config configs\mvit_v2_s.yaml `
+assembly-motion train --config configs\my_station.local.yaml `
   --set train.resume='D:\path\to\last.pt' --run-name baseline_resume
 ```
 
 RTX 4060基准测试：
 
 ```powershell
-assembly-motion benchmark --config configs\mvit_v2_s.yaml `
+assembly-motion benchmark --config configs\my_station.local.yaml `
   --set model.pretrained=false --set train.batch_size=1 `
   --output runs\benchmark.json
 ```
@@ -300,7 +300,7 @@ assembly-motion robot-sim --events runs\inference\assembly_events.jsonl `
 MC3或姿态模型导出ONNX：
 
 ```powershell
-assembly-motion export --config configs\mc3_18.yaml `
+assembly-motion export --config configs\station_mc3.local.yaml `
   --checkpoint runs\mc3\best.pt --output runs\mc3\model.onnx
 ```
 
@@ -365,16 +365,28 @@ assembly-motion preprocess --config configs\station_mc3.local.yaml
 
 ```powershell
 assembly-motion train --config configs\station_mc3.local.yaml `
-  --run-name formal_mc3_seed42
+  --run-name formal_mc3_roi_seed42
 assembly-motion evaluate --config configs\station_mc3.local.yaml `
-  --checkpoint runs\formal_mc3\formal_mc3_seed42\best.pt `
-  --split test --output runs\formal_mc3\formal_mc3_seed42\test
+  --checkpoint runs\formal_mc3\formal_mc3_roi_seed42\best.pt `
+  --split test --output runs\formal_mc3\formal_mc3_roi_seed42\test
 assembly-motion benchmark --config configs\station_mc3.local.yaml `
   --set model.pretrained=false --set train.batch_size=1 `
-  --output runs\formal_mc3\formal_mc3_seed42\benchmark.json
+  --output runs\formal_mc3\formal_mc3_roi_seed42\benchmark.json
 ```
 
-MC3用于验证数据、ROI、背景比例和时序参数。固定参数后，用同一ROI建立`station_mvit.local.yaml`，再按`configs/formal_mvit_v2_s_workzone.yaml`的50轮、batch 2、梯度累积4训练正式MViT。最终固定配置运行3个随机种子并报告均值和标准差；测试主体只评估一次，不参与阈值、EMA或最短片段调节。
+MC3用于验证数据、ROI、背景比例和时序参数。固定参数后，使用同一固定相机和相同矩形为MViT生成配置：
+
+```powershell
+assembly-motion calibrate-workzone `
+  --config configs\formal_mvit_v2_s_workzone.yaml `
+  --video data\raw\formal\REPRESENTATIVE.mp4 --time 12.5 `
+  --output configs\station_mvit.local.yaml
+
+assembly-motion train --config configs\station_mvit.local.yaml `
+  --run-name formal_mvit_seed42
+```
+
+比较`station_mc3.local.yaml`和`station_mvit.local.yaml`中的`input.workzone_roi`，必须一致。仓库工作区配置内的ROI只是界面演示值，不是正式相机校准结果。MViT按50轮、batch 2、梯度累积4训练；最终固定配置运行3个随机种子并报告均值和标准差，测试主体只评估一次，不参与阈值、EMA或最短片段调节。
 
 ### 8.4 连续视频、拒识和HRC验收
 

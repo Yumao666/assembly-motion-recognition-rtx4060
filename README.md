@@ -2,6 +2,8 @@
 
 面向 Windows 和 RTX 4060 笔记本的人机协作装配动作识别工程，支持视频采集、数据校验、预处理、训练、评估、完整视频识别、实时摄像头识别和下游机器人事件输出。
 
+当前工程版本为`1.0.0`。最新验收分为三层：仓库合成烟雾测试、手机小样本工程试跑、12名主体的正式MC3/MViT实验。三层产物与结论不得混用。
+
 第一版范围：单人、固定工位、单路 RGB、任一时刻一个主动作。当前没有真实装配训练数据，仓库中的合成视频和烟雾权重仅验证工程可运行，不能代表真实识别精度。
 
 当前尚未发布正式真实数据权重。手机试跑检查点只用于验证工程，不作为公开精度结论。
@@ -51,12 +53,15 @@ python -c "import fastapi,multipart,uvicorn,websockets; from assembly_motion.web
 
 | 模型 | 输入 | 用途 |
 |---|---|---|
-| `mvit_v2_s` | 16帧，224×224 | RTX 4060默认模型，兼顾精度和速度 |
-| `mc3_18` | 16帧，112×112 | 轻量模型、快速实验、ONNX导出 |
+| `mvit_v2_s_workzone` | 16帧，224×224 | RTX 4060正式默认模型，固定工位ROI |
+| `mc3_18_workzone` | 16帧，112×112 | 数据和超参数快速实验、ROI消融、ONNX导出 |
+| `mvit_v2_s` / `mc3_18` | 16帧，全画面 | 与工位ROI模型对照，不作为正式首选配置 |
 | `pose_tcn` | 60帧身体与双手关键点 | CPU和姿态消融基线 |
 | `videomaev2_small` | 32帧，224×224 | 可选高精度研究模型，需官方源码和检查点 |
 
 默认采用Kinetics预训练的MViT V2 Small。全画面配置用于对照，推荐的`mvit_v2_s_workzone.yaml`先裁剪固定工位操作区，使224×224输入包含更多手部、零件接口和柔性件细节。RTX 4060全画面基准实测：batch 2、AMP前向和反向峰值显存约2.54 GiB；ROI不会改变模型输入尺寸，仍需在本机重新运行benchmark验收。
+
+连续推理同时输出两层结果：`candidate`是当前窗口的即时判断，低于阈值立即变为`unknown`；`stable`经过EMA、最短持续时间和短缺口桥接，用于最终片段、完成事件与机器人协调。`candidate_transition`表示新类别尚在确认，`bridging_short_gap`表示短暂低置信期间仍保留上一稳定动作。界面观察可以看candidate，机器人只能消费stable完成事件。
 
 版本3六类动作定义在 `configs/labels.yaml`：背景/过渡、取零件、对齐并装合零件、布置柔性件、放下零件、确认就绪。五个有效动作的固定顺序为`pick_part → align_and_join_part → route_flexible_part → place_part → confirm_ready`。实际装配中，对齐通常连续过渡到插入、卡合或按压，难以稳定定义中间边界，因此合并为`align_and_join_part`；布线结束只表示停止主动引导柔性件，组件仍可由手支撑，随后把组件放到指定位置并完全释放才标为`place_part`；双手退出主要操作区之后，右手开始约定的张掌动作才进入`confirm_ready`。低置信结果输出`unknown`，它不是训练类别。旧九类及版本2六类标注和检查点均不兼容，必须按新边界重新标注并训练。
 
@@ -314,17 +319,83 @@ assembly-motion download-weights --repo-id ACCOUNT/REPOSITORY `
 
 公开包不包含优化器和本地数据路径，并使用SHA256校验。详细上传、模型卡和验证命令见[模型发布说明](docs/MODEL_RELEASE.md)。
 
-## 8. 测试
+## 8. 最新测试流程
+
+详细的本机手机试跑步骤保存在被Git忽略的`TEST_STEPS.local.md`。通用且必须提交维护的验收顺序如下。
+
+### 8.1 环境、静态检查与合成端到端测试
 
 ```powershell
+.\.venv\Scripts\Activate.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\scripts\setup_windows.ps1 -CheckOnly
+assembly-motion --version
+
 python scripts\make_synthetic_dataset.py
 assembly-motion validate-data --config configs\synthetic_smoke.yaml
 assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
-python -m ruff check src tests scripts
-python -m pytest -q
+
+python -m ruff check --no-cache src tests scripts
+python -m pytest -q -p no:cacheprovider
+python -m pytest -q -m integration -p no:cacheprovider
 ```
 
-合成数据不含真人信息，只用于验证“校验→预处理→训练→评估→推理”链路。
+当前版本应显示`assembly-motion 1.0.0`。从旧提交拉取新版本后若仍显示旧版本，重新运行`setup_windows.ps1`；只需刷新已安装的本地包元数据时可执行`python -m pip install -e . --no-deps`。
+
+合成数据不含真人信息，只验证“校验→预处理→训练→评估→离线推理→模拟摄像头→机器人模拟”能完整运行；合成准确率不能作为真实精度。
+
+### 8.2 正式数据索引验收
+
+先用正式固定相机生成本地ROI配置，之后所有命令必须使用同一配置：
+
+```powershell
+assembly-motion calibrate-workzone `
+  --config configs\formal_mc3_18_workzone.yaml `
+  --video data\raw\formal\REPRESENTATIVE.mp4 --time 12.5 `
+  --output configs\station_mc3.local.yaml
+
+assembly-motion validate-data --config configs\station_mc3.local.yaml `
+  --verify-hashes --report runs\formal_mc3\data_validation.json
+assembly-motion preprocess --config configs\station_mc3.local.yaml
+```
+
+必须检查：主体严格按8/2/2隔离；train和val六类齐全；`clips.csv`中背景来源合理；`background_candidates.csv`按split、视频和空隙轮询选中，且背景窗口不越过0.25秒保护区。手机小样本只用于熟悉流程，不替代正式数据验收。
+
+### 8.3 先MC3、后MViT
+
+```powershell
+assembly-motion train --config configs\station_mc3.local.yaml `
+  --run-name formal_mc3_seed42
+assembly-motion evaluate --config configs\station_mc3.local.yaml `
+  --checkpoint runs\formal_mc3\formal_mc3_seed42\best.pt `
+  --split test --output runs\formal_mc3\formal_mc3_seed42\test
+assembly-motion benchmark --config configs\station_mc3.local.yaml `
+  --set model.pretrained=false --set train.batch_size=1 `
+  --output runs\formal_mc3\formal_mc3_seed42\benchmark.json
+```
+
+MC3用于验证数据、ROI、背景比例和时序参数。固定参数后，用同一ROI建立`station_mvit.local.yaml`，再按`configs/formal_mvit_v2_s_workzone.yaml`的50轮、batch 2、梯度累积4训练正式MViT。最终固定配置运行3个随机种子并报告均值和标准差；测试主体只评估一次，不参与阈值、EMA或最短片段调节。
+
+### 8.4 连续视频、拒识和HRC验收
+
+```powershell
+assembly-motion infer-video --config configs\station_mvit.local.yaml `
+  --checkpoint runs\formal_mvit\RUN\best.pt `
+  --input data\raw\formal\CONTINUOUS_TEST.mp4 `
+  --output runs\formal_mvit\RUN\infer --save-windows
+
+assembly-motion evaluate --config configs\station_mvit.local.yaml `
+  --timeline-json runs\formal_mvit\RUN\infer\CONTINUOUS_TEST_timeline.json `
+  --video-id CONTINUOUS_TEST --sample-fps 30 `
+  --output runs\formal_mvit\RUN\timeline_test
+
+assembly-motion robot-sim `
+  --events runs\formal_mvit\RUN\infer\CONTINUOUS_TEST_events.jsonl `
+  --workflow configs\hrc_workflow.yaml `
+  --output runs\formal_mvit\RUN\robot_requests.jsonl
+```
+
+离线输出应包含annotated MP4、segments CSV、timeline JSON、events JSONL和windows CSV。重点核对candidate低置信时立即为`unknown`、stable状态解释正确、动作开始/完成延迟、每小时误触发次数及事件去重。正式机器人请求默认关闭；只有连续测试片段F1@0.5≥0.75、背景召回≥0.90、事件Precision≥0.95并接入独立安全控制器后，才允许在本地工作流副本中启用。
 
 ## 9. 重要限制
 

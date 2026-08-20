@@ -4,15 +4,15 @@
 
 本仓库实现固定装配工位下的人体装配动作识别。第一版范围固定为：单人、固定工位、单路 RGB、任一时刻一个主动作。多视角同步、RGB-D、多人跟踪和目标检测仅保留扩展接口，不得在没有实现和验证时宣称已支持。
 
-开启新对话后，先阅读本文件和 `README.md`，再检查 `git status -sb`、当前配置与测试状态。不得修改作为需求依据的原 Word/PPT 文件。
+开启新对话后，先阅读本文件和 `README.md`，再检查 `git status -sb`、当前配置与测试状态。不得修改作为需求依据的原 Word/PPT 文件。所有代码和通用文档改动必须创建本地Git提交；不得只把最终实现留在临时补丁或Codex工作树中。
 
 ## 当前技术路线
 
 - 主任务：对 2 秒视频窗口进行六分类，连续推理时另设低置信度状态 `unknown`。
 - 版本3六类标签：`background`、`pick_part`、`align_and_join_part`、`route_flexible_part`、`place_part`、`confirm_ready`。
 - 标签 ID、中文名、动作边界和混淆负例以 `configs/labels.yaml` 为唯一事实源。
-- 默认模型：TorchVision `mvit_v2_s`，16帧、224×224、Kinetics预训练、RTX 4060 AMP；正式固定工位优先使用`mvit_v2_s_workzone.yaml`。
-- 轻量模型：TorchVision `mc3_18`，16 帧、112×112，可导出 ONNX。
+- 默认模型：TorchVision `mvit_v2_s`，16帧、224×224、Kinetics预训练、RTX 4060 AMP；正式固定工位使用`formal_mvit_v2_s_workzone.yaml`生成的本地校准配置。
+- 轻量模型：TorchVision `mc3_18`，16帧、112×112，可导出ONNX；数据与时序调试优先使用`formal_mc3_18_workzone.yaml`生成的本地校准配置。
 - 姿态基线：`pose_tcn`，MediaPipe 身体与双手序列，仅用于 CPU/消融，不作为精细动作主模型。
 - 研究模型：官方 OpenGVLab `videomaev2_small`，需要本地上游源码与显式检查点；不得默认随机初始化或假定精度最高。
 - RGB 和由 RGB 提取的姿态只能称“双流”；接入真实深度或独立传感器后才能称多模态。
@@ -57,7 +57,9 @@ assembly-motion evaluate --config configs\mvit_v2_s.yaml --checkpoint runs\basel
 assembly-motion infer-video --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --input VIDEO.mp4 --output runs\inference
 assembly-motion infer-camera --config configs\mvit_v2_s.yaml --checkpoint runs\baseline_v1\best.pt --camera 0
 assembly-motion robot-sim --events runs\inference\VIDEO_events.jsonl --workflow configs\hrc_workflow.yaml
+assembly-motion hrc-coordinator --actions runs\inference\VIDEO_events.jsonl --robot-status runs\robot_status.jsonl --workflow configs\hrc_workflow.yaml --output runs\hrc_output.jsonl --state runs\hrc_state.json
 assembly-motion benchmark --config configs\mvit_v2_s.yaml --set model.pretrained=false --set train.batch_size=1
+assembly-motion package-weights --checkpoint runs\baseline_v1\best.pt --metrics runs\baseline_v1\test\test_metrics.json --version v1.0.0 --output dist_weights\baseline_v1
 ```
 
 验证修改：
@@ -65,6 +67,7 @@ assembly-motion benchmark --config configs\mvit_v2_s.yaml --set model.pretrained
 ```powershell
 .\.venv\Scripts\python.exe -m ruff check src tests scripts
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q -m integration
 ```
 
 合成端到端流程：
@@ -125,7 +128,20 @@ assembly-motion preprocess --config configs\synthetic_smoke.yaml --no-transcode
 - 新增模型必须在注册表中声明输入模态、帧数、尺寸和分类头参数组，并补模型输出维度测试。
 - 新增依赖时更新 `pyproject.toml` 和 Windows 安装说明；研究依赖应保持可选。
 - 修改完成后至少运行 Ruff 和相关 pytest；数据、训练或推理主链路变更时必须运行集成测试。
+- 通用测试规则必须同步更新`README.md`和本文件并提交。`TEST_STEPS.local.md`包含本机路径和试拍信息，按设计被Git忽略；修改本地步骤时，必须把可复用的规则同步到README/AGENTS后提交，禁止用`git add -f`提交该本地文件。
+- 提交前显式检查暂存范围，排除`data/`真实内容、`runs/`、权重、`.venv`、设备信息和临时补丁。不得使用`git add -A`、`git add .`或`git add --all`。
 - 不提交真实数据、下载的预训练权重、上游 VideoMAE V2 仓库、测试运行产物或设备身份信息。
+
+## 最新测试与验收顺序
+
+1. 环境检查：Python 3.11、FFmpeg 7.1.1、PyTorch/CUDA、`assembly-motion --help`与当前发布版本；版本元数据落后时重新执行可编辑安装。
+2. 工程烟雾：生成合成数据，执行`validate-data → preprocess`，再运行Ruff、完整pytest和integration标记测试。
+3. 数据试跑：手机数据只验证采集、标注、背景索引、MC3训练、离线/模拟实时推理；不得报告正式精度。
+4. 正式数据：12名主体固定8/2/2划分，先校准工位ROI，再校验与预处理；检查`background_candidates.csv`和`clips.csv`逐split/逐视频分布。
+5. 模型顺序：先用MC3确定数据质量、背景比例和连续验证集时序参数，再训练MViT ROI；固定后使用3个随机种子，测试主体只评估一次。
+6. 推理验收：离线结果必须包含annotated MP4、segments CSV、timeline JSON、events JSONL和windows CSV；核对candidate/stable、unknown、动作开始/完成延迟和每小时误触发。
+7. HRC验收：先运行`robot-sim`；正式`hrc-coordinator`保持`robot_requests_enabled: false`，未达到门槛或没有独立安全控制器时不得连接真实机器人。
+8. 发布验收：运行benchmark和`package-weights`，检查Safetensors往返、模型卡、配置、标签与SHA256，禁止发布`best.pt`中的优化器和本地路径。
 
 ## 当前已验证基线
 

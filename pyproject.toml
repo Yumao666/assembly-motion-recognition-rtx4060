@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "assembly-motion"
-version = "0.1.0"
+version = "1.0.0"
 description = "Human assembly action recognition for Windows and RTX 4060 laptops"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
